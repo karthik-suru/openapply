@@ -1,0 +1,68 @@
+/* ==========================================================================
+   Print — only the portaled resume sheet prints (ResumeEditor "Download PDF").
+   Everything else on <body> (#root, modals, toasts) is hidden.
+   ========================================================================== */
+
+@page {
+  size: auto;
+  margin: 12mm 12mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    min-height: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > *:not(#resume-print-root) {
+    display: none !important;
+  }
+
+  #resume-print-root {
+    display: block !important;
+  }
+
+  #resume-print-root .resume-sheet {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+    font-size: 10.6pt;
+    line-height: 1.45;
+  }
+
+  #resume-print-root .rs-head {
+    margin-bottom: 10pt;
+    padding-bottom: 8pt;
+  }
+
+  #resume-print-root .rs-section {
+    margin-top: 10pt;
+    break-inside: auto;
+  }
+
+  #resume-print-root .rs-h2 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  #resume-print-root .rs-item,
+  #resume-print-root .rs-bullets li {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #resume-print-root .rs-name {
+    font-size: 1.9em;
+  }
+
+  #resume-print-root a {
+    text-decoration: none;
+    color: inherit;
+  }
+}
