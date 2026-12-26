@@ -131,6 +131,44 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS apply_settings (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL DEFAULT 'review',
+  daily_cap INTEGER NOT NULL DEFAULT 10,
+  min_score INTEGER NOT NULL DEFAULT 70,
+  include_cover_letter INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS answer_bank (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'custom',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_answer_bank_user ON answer_bank(user_id);
+CREATE TABLE IF NOT EXISTS apply_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  application_id INTEGER NOT NULL,
+  job_id INTEGER NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'review',
+  status TEXT NOT NULL,
+  site TEXT NOT NULL DEFAULT '',
+  apply_url TEXT NOT NULL DEFAULT '',
+  log TEXT NOT NULL DEFAULT '[]',
+  fields TEXT NOT NULL DEFAULT '[]',
+  unresolved TEXT NOT NULL DEFAULT '[]',
+  confirmation TEXT NOT NULL DEFAULT '',
+  receipt_file TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_apply_runs_user ON apply_runs(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_apply_runs_app ON apply_runs(application_id, id DESC);
 `;
 
 export function openDb(dbPath = process.env.OPENAPPLY_DB || DEFAULT_DB_PATH) {

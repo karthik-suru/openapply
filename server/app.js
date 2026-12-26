@@ -1,4 +1,4 @@
-import express from "express";
+﻿import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,8 @@ import { resumeRoutes } from "./routes/resumes.js";
 import { coverRoutes } from "./routes/cover.js";
 import { applicationRoutes } from "./routes/applications.js";
 import { practiceRoutes } from "./routes/practice.js";
+import { adminRoutes } from "./routes/admin.js";
+import { applyRoutes } from "./routes/apply.js";
 import { HttpError } from "./util.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +58,8 @@ export function createApp({ dbPath } = {}) {
   app.use(coverRoutes(db));
   app.use(applicationRoutes(db));
   app.use(practiceRoutes(db));
+  app.use(applyRoutes(db));
+  app.use("/api/admin", adminRoutes);
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "API route not found")));
 

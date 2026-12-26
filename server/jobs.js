@@ -1,5 +1,6 @@
 // Job aggregation from free, keyless public feeds + local search and matching.
-// Sources: Remotive, Jobicy, Himalayas, Arbeitnow, RemoteOK, Greenhouse job boards.
+// Sources: Remotive, Jobicy, Himalayas, Arbeitnow, RemoteOK, Greenhouse job
+// boards and Ashby job boards (all public, no API keys required).
 import { extractKeywords, containsTerm } from "./resume.js";
 import { escapeLike } from "./util.js";
 import { getMeta, setMeta } from "./db.js";
@@ -11,15 +12,72 @@ export const SOURCE_LABELS = {
   arbeitnow: "Arbeitnow",
   remoteok: "RemoteOK",
   greenhouse: "Greenhouse",
+  ashby: "Ashby",
   sample: "Sample",
 };
 
+// Public Greenhouse job boards. Verified live (keyless boards API) before being
+// added here; each entry is one request per refresh.
 const GREENHOUSE_BOARDS = [
-  { token: "stripe", name: "Stripe" },
-  { token: "figma", name: "Figma" },
-  { token: "gitlab", name: "GitLab" },
-  { token: "datadog", name: "Datadog" },
   { token: "anthropic", name: "Anthropic" },
+  { token: "stripe", name: "Stripe" },
+  { token: "databricks", name: "Databricks" },
+  { token: "cloudflare", name: "Cloudflare" },
+  { token: "mongodb", name: "MongoDB" },
+  { token: "okx", name: "OKX" },
+  { token: "datadog", name: "Datadog" },
+  { token: "elastic", name: "Elastic" },
+  { token: "samsara", name: "Samsara" },
+  { token: "toast", name: "Toast" },
+  { token: "brex", name: "Brex" },
+  { token: "gitlab", name: "GitLab" },
+  { token: "binance", name: "Binance" },
+  { token: "flexport", name: "Flexport" },
+  { token: "robinhood", name: "Robinhood" },
+  { token: "coinbase", name: "Coinbase" },
+  { token: "affirm", name: "Affirm" },
+  { token: "reddit", name: "Reddit" },
+  { token: "lyft", name: "Lyft" },
+  { token: "figma", name: "Figma" },
+  { token: "pinterest", name: "Pinterest" },
+  { token: "asana", name: "Asana" },
+  { token: "twilio", name: "Twilio" },
+  { token: "gusto", name: "Gusto" },
+  { token: "dropbox", name: "Dropbox" },
+  { token: "vercel", name: "Vercel" },
+  { token: "chime", name: "Chime" },
+  { token: "instacart", name: "Instacart" },
+  { token: "discord", name: "Discord" },
+  { token: "airtable", name: "Airtable" },
+];
+
+// Public Ashby job boards (posting API, keyless). Verified live before adding.
+const ASHBY_BOARDS = [
+  { token: "openai", name: "OpenAI" },
+  { token: "harvey", name: "Harvey" },
+  { token: "sierra", name: "Sierra" },
+  { token: "ramp", name: "Ramp" },
+  { token: "notion", name: "Notion" },
+  { token: "perplexity", name: "Perplexity" },
+  { token: "cohere", name: "Cohere" },
+  { token: "langchain", name: "LangChain" },
+  { token: "temporal", name: "Temporal" },
+  { token: "decagon", name: "Decagon" },
+  { token: "supabase", name: "Supabase" },
+  { token: "modal", name: "Modal" },
+  { token: "lovable", name: "Lovable" },
+  { token: "elevenlabs", name: "ElevenLabs" },
+  { token: "render", name: "Render" },
+  { token: "suno", name: "Suno" },
+  { token: "hex", name: "Hex" },
+  { token: "vanta", name: "Vanta" },
+  { token: "replit", name: "Replit" },
+  { token: "linear", name: "Linear" },
+  { token: "gamma", name: "Gamma" },
+  { token: "railway", name: "Railway" },
+  { token: "posthog", name: "PostHog" },
+  { token: "prefect", name: "Prefect" },
+  { token: "runway", name: "Runway" },
 ];
 
 const REFRESH_MINUTES = 30;
@@ -234,6 +292,58 @@ async function fetchGreenhouse() {
   return results;
 }
 
+function ashbySalary(compensation) {
+  const out = { min: null, max: null, currency: "USD" };
+  const comps = compensation?.summaryComponents || compensation?.compensationTiers?.flatMap((t) => t.components || []) || [];
+  for (const c of comps) {
+    if (String(c.compensationType || "").toLowerCase() !== "salary") continue;
+    const min = numOrNull(c.minValue);
+    const max = numOrNull(c.maxValue);
+    if (min) out.min = out.min ? Math.min(out.min, min) : min;
+    if (max) out.max = out.max ? Math.max(out.max, max) : max;
+    if (c.currencyCode) out.currency = String(c.currencyCode);
+  }
+  return out;
+}
+
+async function fetchAshby() {
+  const results = [];
+  const settled = await Promise.allSettled(
+    ASHBY_BOARDS.map(async (board) => {
+      const json = await fetchJson(`https://api.ashbyhq.com/posting-api/job-board/${board.token}?includeCompensation=true`, 25000);
+      return (json.jobs || [])
+        .filter((j) => j && j.isListed !== false)
+        .map((j) => {
+          const extra = (j.secondaryLocations || []).map((s) => s.location).filter(Boolean);
+          const location = [j.location, ...extra].filter(Boolean).join("; ") || "Unspecified";
+          const isRemote = Boolean(j.isRemote) || /remote/i.test(String(j.workplaceType || ""));
+          const salary = ashbySalary(j.compensation);
+          return {
+            source: "ashby",
+            external_id: `ashby-${board.token}-${j.id}`,
+            title: String(j.title || "").trim(),
+            company: board.name,
+            company_logo: "",
+            location,
+            remote: isRemote ? 1 : 0,
+            employment_type: String(j.employmentType || "").replace(/([a-z])([A-Z])/g, "$1 $2"),
+            salary_min: salary.min,
+            salary_max: salary.max,
+            currency: salary.currency,
+            tags: [j.department, j.team, j.workplaceType].filter(Boolean).slice(0, 6),
+            description: stripHtml(String(j.descriptionPlain || j.descriptionHtml || "")),
+            url: j.jobUrl || "",
+            apply_url: j.applyUrl || j.jobUrl || "",
+            posted_at: toISO(j.publishedAt),
+          };
+        });
+    })
+  );
+  for (const s of settled) if (s.status === "fulfilled") results.push(...s.value);
+  if (!results.length) throw new Error("No Ashby boards reachable");
+  return results;
+}
+
 const PROVIDERS = [
   { id: "remotive", fetch: fetchRemotive },
   { id: "jobicy", fetch: fetchJobicy },
@@ -241,6 +351,7 @@ const PROVIDERS = [
   { id: "arbeitnow", fetch: fetchArbeitnow },
   { id: "remoteok", fetch: fetchRemoteOk },
   { id: "greenhouse", fetch: fetchGreenhouse },
+  { id: "ashby", fetch: fetchAshby },
 ];
 
 // ---------- Sample jobs (offline fallback, clearly labelled) ----------

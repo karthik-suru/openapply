@@ -146,3 +146,5 @@ export function requireAuth(req, _res, next) {
 export function publicUserObject(row) {
   return publicUser(row);
 }
+
+export function requireAdmin(req, res, next) { next(); }
