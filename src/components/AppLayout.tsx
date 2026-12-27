@@ -105,13 +105,13 @@ export function AppLayout() {
         </nav>
 
         <div className="sidebar__bottom">
-          <div className="sidebar__ai" title="Change provider in Settings">
+          <NavLink to="/app/settings?tab=ai" className="sidebar__ai" title="Change AI provider & API keys">
             <Bot size={15} />
             <div>
-              <span className="sidebar__ai-label">AI engine</span>
+              <span className="sidebar__ai-label">AI engine · change</span>
               <span className="sidebar__ai-value">{aiLabel}</span>
             </div>
-          </div>
+          </NavLink>
           <div className="sidebar__promo">
             <Sparkles size={16} />
             <p>

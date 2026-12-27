@@ -599,6 +599,13 @@ test("AI settings: save/mask key, provider switch drops key, local test works", 
   assert.equal(openrouter.keyRequired, true);
   assert.match(openrouter.defaultModel, /:free$/);
   assert.equal(s.providers.find((p) => p.id === "local").keyRequired, false);
+  assert.equal(s.providers.find((p) => p.id === "local").ready, true);
+  assert.equal(s.providers.find((p) => p.id === "ollama").ready, true);
+  assert.equal(
+    s.providers.find((p) => p.id === "gemini").ready,
+    Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
+    "a keyless provider is only ready when a server env key exists"
+  );
 
   const secret = "sk-or-v1-super-secret-test-key-123";
   const saved = await req("PUT", "/api/settings/ai", { body: { provider: "openrouter", model: "z-ai/glm-5.3:free", apiKey: secret } });
@@ -609,6 +616,7 @@ test("AI settings: save/mask key, provider switch drops key, local test works", 
   assert.equal(saved.data.settings.saved.hasKey, true);
   assert.ok(!saved.text.includes(secret), "API key must never be returned to the client");
   assert.ok(!JSON.stringify(saved.data).includes(secret));
+  assert.equal(saved.data.settings.providers.find((p) => p.id === "openrouter").ready, true);
 
   // Updating without a key keeps the saved key
   const rename = await req("PUT", "/api/settings/ai", { body: { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct:free" } });
@@ -620,6 +628,10 @@ test("AI settings: save/mask key, provider switch drops key, local test works", 
   assert.equal(switched.data.settings.provider, "groq");
   assert.equal(switched.data.settings.hasKey, false);
   assert.ok(!switched.text.includes(secret));
+  // The OpenRouter key was dropped on provider switch, so OpenRouter is only ready
+  // if a server-level key exists.
+  assert.equal(switched.data.settings.providers.find((p) => p.id === "openrouter").ready, Boolean(process.env.OPENROUTER_API_KEY));
+  assert.equal(switched.data.settings.providers.find((p) => p.id === "groq").ready, Boolean(process.env.GROQ_API_KEY));
 
   const unknown = await req("PUT", "/api/settings/ai", { body: { provider: "not-a-provider" } });
   assert.equal(unknown.status, 400);
@@ -639,8 +651,10 @@ test("AI settings: save/mask key, provider switch drops key, local test works", 
   await req("PUT", "/api/settings/ai", { body: { provider: "gemini", apiKey: "AIza-test-key" } });
   const withKey = await req("GET", "/api/settings/ai");
   assert.equal(withKey.data.settings.hasKey, true);
+  assert.equal(withKey.data.settings.providers.find((p) => p.id === "gemini").ready, true);
   const cleared = await req("PUT", "/api/settings/ai", { body: { provider: "gemini", apiKey: "__clear__" } });
   assert.equal(cleared.data.settings.hasKey, false);
+  assert.equal(cleared.data.settings.providers.find((p) => p.id === "gemini").ready, Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY));
   await req("PUT", "/api/settings/ai", { body: { provider: "local" } });
 });
 

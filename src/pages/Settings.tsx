@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Bot,
   CheckCircle2,
@@ -33,7 +34,18 @@ const ROLE_IDEAS = ["Frontend Engineer", "Full-Stack Engineer", "Backend Enginee
 const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "INR", "SGD", "BRL", "PLN"];
 
 export function Settings() {
-  const [tab, setTab] = useState<Tab>("profile");
+  // Tabs are deep-linkable: /app/settings?tab=ai opens the API key & provider screen.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get("tab");
+  const tab: Tab = requested === "ai" || requested === "connect" ? requested : "profile";
+
+  function selectTab(next: Tab) {
+    const params = new URLSearchParams(searchParams);
+    if (next === "profile") params.delete("tab");
+    else params.set("tab", next);
+    setSearchParams(params, { replace: true });
+  }
+
   return (
     <div className="page">
       <header className="page-head">
@@ -45,14 +57,14 @@ export function Settings() {
       </header>
 
       <div className="tabs" role="tablist" aria-label="Settings sections">
-        <button type="button" role="tab" aria-selected={tab === "profile"} className={cx("tab", tab === "profile" && "is-active")} onClick={() => setTab("profile")}>
+        <button type="button" role="tab" aria-selected={tab === "profile"} className={cx("tab", tab === "profile" && "is-active")} onClick={() => selectTab("profile")}>
           <UserRound size={16} /> Profile & matching
         </button>
-        <button type="button" role="tab" aria-selected={tab === "ai"} className={cx("tab", tab === "ai" && "is-active")} onClick={() => setTab("ai")}>
-          <Bot size={16} /> AI provider
+        <button type="button" role="tab" aria-selected={tab === "ai"} className={cx("tab", tab === "ai" && "is-active")} onClick={() => selectTab("ai")}>
+          <Bot size={16} /> AI provider &amp; API keys
         </button>
-        <button type="button" role="tab" aria-selected={tab === "connect"} className={cx("tab", tab === "connect" && "is-active")} onClick={() => setTab("connect")}>
-          <Plug size={16} /> Connect, data & MCP
+        <button type="button" role="tab" aria-selected={tab === "connect"} className={cx("tab", tab === "connect" && "is-active")} onClick={() => selectTab("connect")}>
+          <Plug size={16} /> Connect, data &amp; MCP
         </button>
       </div>
 
@@ -330,8 +342,9 @@ function AiTab() {
   const apply = useCallback((s: AISettings) => {
     setSettings(s);
     setProvider(s.provider);
-    setModel(s.provider === s.saved.provider ? s.saved.model : s.provider === s.provider ? s.saved.model : "");
-    setBaseUrl(s.provider === s.saved.provider ? s.saved.baseUrl : "");
+    // Show the configuration actually in effect (saved value, server env or provider default).
+    setModel(s.model || "");
+    setBaseUrl(s.baseUrl || "");
     setApiKey("");
     setTestResult(null);
     setModels([]);
@@ -365,8 +378,8 @@ function AiTab() {
     setError("");
     try {
       const payload: Record<string, unknown> = { provider, model: model.trim(), baseUrl: baseUrl.trim() };
+      // Leave apiKey out entirely to keep an already-saved key for the same provider.
       if (apiKey.trim()) payload.apiKey = apiKey.trim();
-      else if (provider !== "local" && settings.saved.hasKey && settings.saved.provider === provider) payload.apiKey = settings.saved.baseUrl !== baseUrl.trim() ? undefined : undefined;
       const res = await apiPut<{ settings: AISettings }>("/api/settings/ai", payload);
       setSettings(res.settings);
       setApiKey("");
@@ -461,7 +474,13 @@ function AiTab() {
           <div className="provider-grid" role="radiogroup" aria-label="AI provider">
             {settings.providers.map((p) => {
               const active = provider === p.id;
-              const usable = !p.keyRequired || (settings.hasKey && settings.provider === p.id) || p.id === "ollama";
+              const usable = p.ready ?? (!p.keyRequired || (settings.hasKey && settings.provider === p.id) || p.id === "ollama");
+              const savedKeyForThis = settings.saved.hasKey && settings.saved.provider === p.id;
+              const stateLabel = !usable
+                ? "Needs a key"
+                : p.keyRequired && !savedKeyForThis
+                ? "Server key ready"
+                : "Ready";
               return (
                 <button key={p.id} type="button" role="radio" aria-checked={active} className={cx("provider-card", active && "is-active")} onClick={() => chooseProvider(p.id)}>
                   <span className="provider-card__top">
@@ -470,7 +489,7 @@ function AiTab() {
                   </span>
                   <span className="provider-card__tag">{p.keyRequired ? "Free API key" : "No key"}</span>
                   <span className="provider-card__notes">{p.notes}</span>
-                  <span className={cx("provider-card__state", usable ? "is-ready" : "is-off")}>{usable ? "Ready" : "Needs a key"}</span>
+                  <span className={cx("provider-card__state", usable ? "is-ready" : "is-off")}>{stateLabel}</span>
                 </button>
               );
             })}
@@ -871,7 +890,7 @@ function ConnectTab() {
           <a href="/api/export" className="btn btn--outline btn--block" download="openapply-export.json">
             <Download size={15} /> Download my data
           </a>
-          <p className="muted-small">Signed in as {user?.email}. You can also delete your data at any time by removing the SQLite file on your server.</p>
+          <p className="muted-small">Signed in as {user?.email}. You can also delete your data at any time by removing it from your database (SQLite file or PostgreSQL).</p>
         </section>
         <section className="panel panel--tip">
           <span className="panel__tip-icon"><Sparkles size={17} /></span>

@@ -114,7 +114,7 @@ const FAQS = [
   },
   {
     q: "Is my data private?",
-    a: "Your profile, resumes, letters and applications live in a single SQLite database on the machine that runs OpenApply. Nothing is sent anywhere except the AI provider you configure and the public job feeds. Passwords are hashed with scrypt; API keys are never returned to the browser after saving.",
+    a: "Your profile, resumes, letters and applications live in your own SQLite file or PostgreSQL database on the machine that runs OpenApply. Nothing is sent anywhere except the AI provider you configure and the public job feeds. Passwords are hashed with scrypt; API keys are never returned to the browser after saving.",
   },
   {
     q: "Can I deploy it for friends or a team?",

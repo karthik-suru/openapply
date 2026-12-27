@@ -108,7 +108,15 @@ export async function publicSettings(db, userId) {
       baseUrl: s.ai_base_url || "",
       hasKey: Boolean(s.ai_api_key),
     },
-    providers: providerCatalog(),
+    // Per-provider readiness: no key needed, a key saved for that provider,
+    // or a matching server environment key (GEMINI_API_KEY, OPENROUTER_API_KEY, …).
+    providers: providerCatalog().map((p) => ({
+      ...p,
+      ready:
+        !p.keyRequired ||
+        Boolean(envKeyFor(p.id)) ||
+        (s.ai_provider === p.id && Boolean(s.ai_api_key)),
+    })),
     envProvider: process.env.AI_PROVIDER || "",
   };
 }

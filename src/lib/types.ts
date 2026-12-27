@@ -34,6 +34,7 @@ export interface ProviderInfo {
   defaultModel: string;
   signupUrl: string;
   notes: string;
+  ready?: boolean;
 }
 
 export interface AISettings {

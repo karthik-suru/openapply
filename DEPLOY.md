@@ -48,7 +48,7 @@ ADMIN_EMAILS=you@example.com
 OPENAPPLY_OFFLINE=0
 # Optional: use PostgreSQL instead of the local SQLite file
 # DATABASE_URL=postgresql://user:password@host:5432/dbname?sslmode=require
-# Optional free AI keys (users can also save their own in Settings → AI provider):
+# Optional free AI keys (users can also save their own in Settings → AI provider & API keys):
 # GEMINI_API_KEY=
 # OPENROUTER_API_KEY=
 # GROQ_API_KEY=

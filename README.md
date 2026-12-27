@@ -67,7 +67,7 @@ OpenApply ships a **review-first apply engine** for direct employer ATS forms. T
 
 Without any configuration, OpenApply uses its **built-in engine** — deterministic code that writes tailorings, cover letters, questions, feedback and tools locally on your server. It is instant, private, free and always available. Badges on generated output show whether it came from the built-in engine or a real AI model.
 
-If you want richer writing, add a free AI provider key in **Settings → AI provider** (keys are stored per user in your database — SQLite file or Postgres — so keep it private) or via `.env`:
+If you want richer writing, add a free AI provider key in **Settings → AI provider & API keys** (also reachable from the sidebar's "AI engine · change" card; keys are stored per user in your database — SQLite file or Postgres — so keep it private) or via `.env`. Each provider card shows whether it is ready (`Ready`, `Server key ready` or `Needs a key`), and **Test connection** checks a key before you save it:
 
 | Provider | Default model | Key | Notes |
 | --- | --- | --- | --- |

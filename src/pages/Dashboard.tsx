@@ -144,7 +144,7 @@ export function Dashboard() {
             </div>
           </div>
           <div className="onboard__actions">
-            <Link to="/app/settings" className="btn btn--primary btn--sm">
+            <Link to="/app/settings?tab=profile" className="btn btn--primary btn--sm">
               Complete profile
             </Link>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAutoOpen(true)}>
@@ -355,7 +355,7 @@ export function Dashboard() {
                   ? `Model: ${ai.model || "default"}. Fallback to built-in templates is always on.`
                   : "Every feature works with zero keys. Add a free OpenRouter, Gemini or Groq key for AI-written copy."}
               </p>
-              <Link to="/app/settings" className="text-link">
+              <Link to="/app/settings?tab=ai" className="text-link">
                 {ai.configured ? "Change provider" : "Add a free AI key"} <ArrowUpRight size={14} />
               </Link>
             </div>
