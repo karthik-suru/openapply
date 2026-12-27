@@ -1,0 +1,30 @@
+services:
+  openapply:
+    build: .
+    image: openapply:latest
+    container_name: openapply
+    restart: unless-stopped
+    ports:
+      - "${OPENAPPLY_PORT:-8787}:8787"
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      OPENAPPLY_DB: /app/data/openapply.db
+      OPENAPPLY_RECEIPT_DIR: /app/data/apply-shots
+      OPENAPPLY_CHROME_PATH: /usr/bin/chromium
+      OPENAPPLY_CHROME_NO_SANDBOX: "1"
+      TRUST_PROXY: "1"
+      # Set COOKIE_INSECURE=1 only when the app is reached over plain HTTP.
+      # Behind HTTPS (domain + reverse proxy) keep it 0 so cookies are Secure.
+      COOKIE_INSECURE: "${COOKIE_INSECURE:-0}"
+      APP_URL: "${APP_URL:-http://localhost:8787}"
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      OPENAPPLY_OFFLINE: "${OPENAPPLY_OFFLINE:-0}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+    volumes:
+      - openapply_data:/app/data
+
+volumes:
+  openapply_data:

@@ -39,5 +39,11 @@ export async function launchBrowser({ headless = true } = {}) {
   if (!executablePath) {
     throw new Error("No Chrome or Edge browser was found. Install Chrome, or set OPENAPPLY_CHROME_PATH to its executable.");
   }
-  return chromium.launch({ executablePath, headless, args: ["--no-first-run", "--no-default-browser-check"] });
+  const args = ["--no-first-run", "--no-default-browser-check"];
+  // Containers (Docker, root user) need the Chromium sandbox disabled.
+  // Set OPENAPPLY_CHROME_NO_SANDBOX=1 in the container environment only.
+  if (process.env.OPENAPPLY_CHROME_NO_SANDBOX === "1") {
+    args.push("--no-sandbox", "--disable-dev-shm-usage");
+  }
+  return chromium.launch({ executablePath, headless, args });
 }

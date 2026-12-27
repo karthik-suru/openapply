@@ -17,12 +17,21 @@ import { Applications } from "./pages/Applications";
 import { InterviewPrep } from "./pages/InterviewPrep";
 import { Tools } from "./pages/Tools";
 import { Settings } from "./pages/Settings";
+import { AdminDashboard } from "./pages/AdminDashboard";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return <PageLoader label="Checking your session…" />;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  return <>{children}</>;
+}
+
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <PageLoader label="Checking your session…" />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!user.is_admin) return <Navigate to="/app" replace />;
   return <>{children}</>;
 }
 
@@ -79,6 +88,14 @@ export function App() {
             <Route path="interview" element={<InterviewPrep />} />
             <Route path="tools" element={<Tools />} />
             <Route path="settings" element={<Settings />} />
+            <Route
+              path="admin"
+              element={
+                <RequireAdmin>
+                  <AdminDashboard />
+                </RequireAdmin>
+              }
+            />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>

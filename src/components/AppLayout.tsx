@@ -12,6 +12,7 @@ import {
   Menu,
   MessagesSquare,
   Settings,
+  ShieldCheck,
   Sparkles,
   Wrench,
   X,
@@ -92,6 +93,15 @@ export function AppLayout() {
               <span>{n.label}</span>
             </NavLink>
           ))}
+          {user?.is_admin && (
+            <>
+              <p className="sidebar__label sidebar__label--gap">Instance</p>
+              <NavLink to="/app/admin" className={({ isActive }) => cx("navlink", isActive && "is-active")}>
+                <ShieldCheck size={18} />
+                <span>Admin console</span>
+              </NavLink>
+            </>
+          )}
         </nav>
 
         <div className="sidebar__bottom">

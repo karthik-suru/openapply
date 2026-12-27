@@ -1,46 +1,66 @@
-﻿// Admin routes for monitoring and management
+﻿// Admin routes for monitoring and management. Every /overview, /settings,
+// /applications, /answers, /users and /usage endpoint is restricted to
+// administrators by requireAdmin (database is_admin flag or ADMIN_EMAILS).
 import { Router } from "express";
-import { requireAuth, requireAdmin } from "../auth.js";
-import { openDb } from "../db.js";
-import { HttpError } from "../util.js";
+import { requireAdmin, requireAuth, isAdminEmail } from "../auth.js";
+import { HttpError, toInt } from "../util.js";
 
 const router = Router();
 
-// GET /api/admin/overview - return overview stats
-router.get("/overview", requireAdmin, async (req, res) => {
+function getDb(req) {
+  const db = req.app.get("db");
+  if (!db) throw new HttpError(500, "Database unavailable");
+  return db;
+}
+
+// GET /api/admin/overview - headline counts for the admin dashboard
+router.get("/overview", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const users = db.prepare("SELECT COUNT(*) as count FROM users").get().count;
-    const applications = db.prepare("SELECT COUNT(*) as count FROM applications").get().count;
-    const submitted = db.prepare("SELECT COUNT(*) as count FROM applications WHERE status = 'submitted'").get().count;
-    res.json({ users, applications, submitted });
+    const db = getDb(req);
+    const count = (sql) => db.prepare(sql).get().count;
+    res.json({
+      users: count("SELECT COUNT(*) AS count FROM users"),
+      applications: count("SELECT COUNT(*) AS count FROM applications"),
+      submitted: count("SELECT COUNT(*) AS count FROM applications WHERE status = 'submitted'"),
+      jobs: count("SELECT COUNT(*) AS count FROM jobs"),
+      applyRuns: count("SELECT COUNT(*) AS count FROM apply_runs"),
+      submittedRuns: count("SELECT COUNT(*) AS count FROM apply_runs WHERE status = 'submitted'"),
+    });
   } catch (err) {
-    console.error("[admin overview] error:", err);
-    res.status(500).json({ error: "Failed to fetch overview" });
+    next(err);
   }
 });
 
-// GET /api/admin/settings - return all apply settings
-router.get("/settings", requireAdmin, async (req, res) => {
+// GET /api/admin/settings - apply settings across all users
+router.get("/settings", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const settings = db.prepare("SELECT * FROM apply_settings").all();
+    const db = getDb(req);
+    const settings = db
+      .prepare(
+        `SELECT s.user_id, s.mode, s.daily_cap, s.min_score, s.include_cover_letter, s.updated_at,
+                u.email AS user_email, u.name AS user_name
+         FROM apply_settings s
+         LEFT JOIN users u ON u.id = s.user_id
+         ORDER BY s.updated_at DESC`
+      )
+      .all();
     res.json({ settings });
   } catch (err) {
-    console.error("[admin settings] error:", err);
-    res.status(500).json({ error: "Failed to fetch settings" });
+    next(err);
   }
 });
 
-// GET /api/admin/applications - list all applications with filters
-router.get("/applications", requireAdmin, async (req, res) => {
+// GET /api/admin/applications - list applications with optional status/user filters
+router.get("/applications", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const { status, userId, limit = 50, offset = 0 } = req.query;
-    let query = "SELECT a.id, a.user_id, a.job_id, a.status, a.applied_at, j.title, j.company, j.source, j.apply_url FROM applications a JOIN jobs j ON j.id = a.job_id";
-    const params = [];
-    const conditions = []
+    const db = getDb(req);
+    const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
+    const userId = toInt(req.query.userId, 0, { min: 0 });
+    const limit = toInt(req.query.limit, 50, { min: 1, max: 200 });
+    const offset = toInt(req.query.offset, 0, { min: 0 });
 
+    const conditions = [];
+    const params = [];
     if (status) {
       conditions.push("a.status = ?");
       params.push(status);
@@ -49,102 +69,106 @@ router.get("/applications", requireAdmin, async (req, res) => {
       conditions.push("a.user_id = ?");
       params.push(userId);
     }
+    const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
 
-    if (conditions.length > 0) {
-      query += " WHERE " + conditions.join(" AND ");
-    }
-
-    query += " ORDER BY a.applied_at DESC LIMIT ? OFFSET ?";
-    params.push(Number(limit), Number(offset));
-
-    const applications = db.prepare(query).all(...params);
-    const total = db
+    const applications = db
       .prepare(
-        `SELECT COUNT(*) as count FROM applications a JOIN jobs j ON j.id = a.job_id ${
-          conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : ""
-        }`
+        `SELECT a.id, a.user_id, u.email AS user_email, u.name AS user_name, a.job_id,
+                j.title, j.company, j.source, j.apply_url, a.status, a.created_at, a.submitted_at
+         FROM applications a
+         JOIN jobs j ON j.id = a.job_id
+         LEFT JOIN users u ON u.id = a.user_id
+         ${where}
+         ORDER BY a.created_at DESC, a.id DESC
+         LIMIT ? OFFSET ?`
       )
-      .get(...params.map((p, i) => (i < conditions.length ? p : null))).count;
+      .all(...params, limit, offset);
+
+    const total = db
+      .prepare(`SELECT COUNT(*) AS count FROM applications a${where}`)
+      .get(...params).count;
 
     res.json({ applications, total });
   } catch (err) {
-    console.error("[admin applications] error:", err);
-    res.status(500).json({ error: "Failed to fetch applications" });
+    next(err);
   }
 });
 
-// GET /api/admin/answers - list all answer bank entries
-router.get("/answers", requireAdmin, async (req, res) => {
+// GET /api/admin/answers - answer bank entries across all users
+router.get("/answers", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const { limit = 100 } = req.query;
+    const db = getDb(req);
+    const limit = toInt(req.query.limit, 100, { min: 1, max: 500 });
     const answers = db
-      .prepare(`SELECT * FROM answer_bank ORDER BY created_at DESC LIMIT ?`)
-      .all(Number(limit));
+      .prepare(
+        `SELECT ab.id, ab.user_id, u.email AS user_email, ab.question, ab.answer, ab.category,
+                ab.created_at, ab.updated_at
+         FROM answer_bank ab
+         LEFT JOIN users u ON u.id = ab.user_id
+         ORDER BY ab.created_at DESC, ab.id DESC
+         LIMIT ?`
+      )
+      .all(limit);
     res.json({ answers });
   } catch (err) {
-    console.error("[admin answers] error:", err);
-    res.status(500).json({ error: "Failed to fetch answers" });
+    next(err);
   }
 });
 
-// GET /api/admin/users - list user summaries
-router.get("/users", requireAdmin, async (req, res) => {
+// GET /api/admin/users - user summaries
+router.get("/users", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const users = db.prepare("SELECT id, email, name, created_at, last_login_at FROM users ORDER BY created_at DESC LIMIT 100").all();
+    const db = getDb(req);
+    const limit = toInt(req.query.limit, 100, { min: 1, max: 500 });
+    const users = db
+      .prepare("SELECT id, email, name, is_admin, created_at FROM users ORDER BY created_at DESC, id DESC LIMIT ?")
+      .all(limit)
+      .map((row) => ({ ...row, is_admin: Boolean(row.is_admin) || isAdminEmail(row.email) }));
     res.json({ users });
   } catch (err) {
-    console.error("[admin users] error:", err);
-    res.status(500).json({ error: "Failed to fetch users" });
+    next(err);
   }
 });
 
-// GET /api/admin/usage - daily/weekly usage stats
-router.get("/usage", requireAdmin, async (req, res) => {
+// GET /api/admin/usage - apply-run usage for today (day) or the last 7 days (week)
+router.get("/usage", requireAdmin, (req, res, next) => {
   try {
-    const db = openDb();
-    const { period = "day" } = req.query;
+    const db = getDb(req);
+    const period = req.query.period === "week" ? "week" : "day";
     const now = new Date();
-    const since =
-      period === "week"
-        ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-        : new Date(new Date().setHours(0, 0, 0, 0));
+    const since = new Date(
+      period === "week" ? now.getTime() - 7 * 24 * 60 * 60 * 1000 : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+    ).toISOString();
 
-    const dailyUsage = db.prepare(`
-      SELECT user_id, DATE(created_at) as date, COUNT(*) as runs,
-             SUM(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) as submitted
-      FROM apply_runs WHERE created_at >= ?
-      GROUP BY user_id, DATE(created_at)
-      ORDER BY date DESC
-    `).all(since);
+    const dailyUsage = db
+      .prepare(
+        `SELECT r.user_id, u.email AS user_email, DATE(r.started_at) AS date,
+                COUNT(*) AS runs,
+                SUM(CASE WHEN r.status = 'submitted' THEN 1 ELSE 0 END) AS submitted
+         FROM apply_runs r
+         LEFT JOIN users u ON u.id = r.user_id
+         WHERE r.started_at >= ?
+         GROUP BY r.user_id, DATE(r.started_at)
+         ORDER BY date DESC`
+      )
+      .all(since);
 
     res.json({ period, dailyUsage });
   } catch (err) {
-    console.error("[admin usage] error:", err);
-    res.status(500).json({ error: "Failed to fetch usage stats" });
+    next(err);
   }
 });
 
-// GET /api/admin/receipts/:id - serve receipt screenshot
-router.get("/receipts/:id", requireAuth, async (req, res) => {
+// GET /api/admin/receipts/:id - receipt metadata for one apply run (owner only)
+router.get("/receipts/:id", requireAuth, (req, res, next) => {
   try {
-    const db = openDb();
-    const run = db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(req.params.id);
+    const db = getDb(req);
+    const run = db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(toInt(req.params.id, 0));
     if (!run) throw new HttpError(404, "Run not found");
-
-    if (req.user.id !== run.user_id) {
-      throw new HttpError(403, "Not authorized to view this receipt");
-    }
-
-    res.json({ run, receiptAvailable: true });
+    if (req.user.id !== run.user_id) throw new HttpError(403, "Not authorized to view this receipt");
+    res.json({ run, receiptAvailable: Boolean(run.receipt_file) });
   } catch (err) {
-    if (err instanceof HttpError) {
-      res.status(err.status).json({ error: err.message });
-    } else {
-      console.error("[admin receipt] error:", err);
-      res.status(500).json({ error: "Failed to fetch receipt" });
-    }
+    next(err);
   }
 });
 

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -179,6 +180,11 @@ export function openDb(dbPath = process.env.OPENAPPLY_DB || DEFAULT_DB_PATH) {
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  // Lightweight migration for databases created before the admin flag existed.
+  const userColumns = db.prepare("PRAGMA table_info(users)").all();
+  if (!userColumns.some((col) => col.name === "is_admin")) {
+    db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
+  }
   return db;
 }
 

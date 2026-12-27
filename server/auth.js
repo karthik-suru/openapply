@@ -91,8 +91,29 @@ export function createApiToken(db, userId, name) {
   return raw;
 }
 
+function adminEmails() {
+  return new Set(
+    String(process.env.ADMIN_EMAILS || "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+// An administrator is either flagged in the database (is_admin = 1) or listed
+// in the ADMIN_EMAILS environment variable (comma-separated).
+export function isAdminEmail(email) {
+  return adminEmails().has(String(email || "").trim().toLowerCase());
+}
+
 function publicUser(row) {
-  return { id: row.id, email: row.email, name: row.name, created_at: row.created_at };
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    is_admin: Boolean(row.is_admin) || isAdminEmail(row.email),
+    created_at: row.created_at,
+  };
 }
 
 // Resolves the current user from a session cookie, a Bearer session token, or a personal API token.
@@ -147,4 +168,8 @@ export function publicUserObject(row) {
   return publicUser(row);
 }
 
-export function requireAdmin(req, res, next) { next(); }
+export function requireAdmin(req, _res, next) {
+  if (!req.user) return next(new HttpError(401, "Please sign in to continue"));
+  if (!req.user.is_admin) return next(new HttpError(403, "Administrator access required"));
+  next();
+}

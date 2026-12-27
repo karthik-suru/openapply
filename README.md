@@ -6,6 +6,8 @@ Live job feed with fit scores · ATS resume builder · tailored application kits
 
 > Independent project. Not affiliated with AIApply or any job board. MIT licensed.
 
+**Live instance:** <http://152.228.243.69:8787> — self-hosted on the project's own VPS (plain HTTP while a domain/HTTPS is being set up; deployment details in [DEPLOY.md](DEPLOY.md)).
+
 ![OpenApply landing page](docs/screenshots/landing.png)
 
 ## Try it in one command
@@ -54,13 +56,12 @@ npm run dev      # Vite on :5173 proxies /api to Express on :8787
 
 ### About "Auto-Apply" — what OpenApply does and does not do
 
-OpenApply is an **assisted** autopilot, and the UI says so plainly.
+OpenApply ships a **review-first apply engine** for direct employer ATS forms. The safety boundaries are enforced in code, not just in copy:
 
-- **It does:** score jobs, auto-prepare tailored application kits for your top matches (resume copy + cover letter + tracked application), and keep the pipeline organised for you.
-- **It does not:** log into third-party job boards, fill in and submit applications on your behalf, or claim on your behalf that an application was sent. That would depend on each site's terms and anti-bot measures, and pretending otherwise would be dishonest.
-- **You do:** review the kit, open the original posting, submit it yourself, then move the card to **Submitted** (or **Interview**, etc.).
-
-This keeps the workflow on the right side of job-board terms of service and keeps you in control of what goes out under your name.
+- **It does:** score jobs, auto-prepare tailored application kits (resume copy + cover letter + tracked application), and open an employer's public ATS application form in headless Chromium to fill it from your profile and Answer Bank. In the default **review** mode it fills the form and stops; only if you switch to **auto** mode (with a daily cap, default 10) may it click Submit.
+- **Supported ATS hosts only:** Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Breezy HR and Recruitee. Unknown or account-based sites (Workday, iCIMS, LinkedIn, Indeed, anything not on the allowlist) are refused with an honest "unsupported" status and never opened. Localhost/private/metadata addresses are blocked by an SSRF guard.
+- **It does not:** bypass CAPTCHAs (detected → run stops and reports `needs_input`), guess work-authorization/sponsorship answers (must come from your Answer Bank), fill EEO/demographic questions (always skipped), tick consent checkboxes without an explicit saved Yes answer, or claim success without evidence. A submission is only marked `submitted` when the ATS shows a confirmation; otherwise it is `unverified` and the application stays `ready`.
+- **You do:** keep your profile and Answer Bank accurate, review filled runs, and handle any run that stops for manual input.
 
 ## AI: optional, and free if you want it
 
@@ -138,6 +139,10 @@ Copy `.env.example` to `.env`. Everything is optional; sensible defaults apply.
 | `OPENROUTER_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` | — | Server-wide AI keys (optional; users can also save their own) |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://localhost:11434/v1` / `llama3.2` | Local Ollama |
 | `AI_PROVIDER` / `AI_MODEL` / `AI_API_KEY` / `AI_BASE_URL` | — | Generic override |
+| `ADMIN_EMAILS` | — | Comma-separated account emails allowed to use `/app/admin` and `/api/admin/*` (a DB `users.is_admin = 1` flag also grants access) |
+| `OPENAPPLY_CHROME_PATH` | auto-detect | Chrome/Chromium/Edge binary used by the apply engine (`/usr/bin/chromium` in Docker) |
+| `OPENAPPLY_CHROME_NO_SANDBOX` | — | `1` = pass `--no-sandbox --disable-dev-shm-usage` to Chromium (containers only) |
+| `OPENAPPLY_RECEIPT_DIR` | `./data/apply-shots` | Where confirmation screenshots are saved |
 | `OPENAPPLY_API_URL` / `OPENAPPLY_API_TOKEN` | — | Read by `mcp/server.mjs` only |
 
 ## Architecture
@@ -198,26 +203,27 @@ Every error is JSON `{ "error": "message" }`.
 
 ## Deploying it for real (still free)
 
-OpenApply is a single Node process serving the built SPA and the API, backed by one SQLite file — it runs comfortably on a free-tier VM, an old laptop, a Raspberry Pi or a home server.
-
-1. `npm ci && npm run build`
-2. Put it behind Caddy or nginx with HTTPS (Caddy: `reverse_proxy 127.0.0.1:8787` gets a free Let's Encrypt certificate automatically).
-3. Run with:
+OpenApply is a single Node 22 process serving the built SPA and API, backed by one SQLite file. The repo includes a multi-stage `Dockerfile` (with headless Chromium for apply runs) and a `docker-compose.yml` — full instructions in [DEPLOY.md](DEPLOY.md).
 
 ```bash
-NODE_ENV=production TRUST_PROXY=1 PORT=8787 node server/index.js
+cp .env.example .env   # edit ADMIN_EMAILS and APP_URL
+docker compose up -d --build
+curl http://localhost:8787/api/health
 ```
 
-   (systemd unit, PM2, or `docker run -v openapply-data:/app/data` in any Node 22 image.)
-4. Back up `data/openapply.db` (plus `-wal` / `-shm` files while running, or stop the server first / use `sqlite3 .backup`). All your data is that one file.
-5. Before exposing it publicly: change or remove the demo account, decide whether signups should be open, and add your own privacy note if you collect real user data.
+Or without Docker: `npm ci && npm run build`, then run `NODE_ENV=production TRUST_PROXY=1 PORT=8787 node server/index.js` behind Caddy/nginx with HTTPS.
 
-Free hosting tiers change often — any host that runs Node 22 and gives you a persistent disk works. Vercel/Netlify serverless functions are *not* a drop-in fit because of the persistent SQLite file and background job refresh.
+Key points:
+- Set `ADMIN_EMAILS=you@example.com` to unlock the Admin console at `/app/admin` (database flag: `UPDATE users SET is_admin = 1 WHERE email = '…'`).
+- `COOKIE_INSECURE=1` only while serving plain HTTP; behind HTTPS keep it unset so session cookies are `Secure`.
+- Data lives in the `/app/data` volume (`openapply.db` + `apply-shots/`). Back it up while the container is stopped or with `sqlite3 .backup`. All your data is that one file.
+- The public demo account (`demo@openapply.local` / `demo1234`) is for exploring the UI; do not put real personal data in it on a public instance.
+- Vercel/Netlify serverless functions are *not* a drop-in fit because of the persistent SQLite file, Chromium-based apply runs and background job refresh — use a small VM/container host with a persistent disk.
 
 ## Tests & verification
 
 ```bash
-npm test            # 15 test blocks: 14 HTTP integration tests + 1 local-writing regression; in-memory DB, offline feeds
+npm test            # 20 test blocks: API integration, apply engine (mock ATS), admin auth/routes; in-memory DB, offline feeds
 npm run smoke       # builds nothing; boots the production server on a temp DB and drives the main journey (11 checks)
 npm run mcp:check   # spins up the MCP server as a real stdio server and calls all 5 tools (23 checks)
 npm run screenshots # optional visual QA in real Chrome/Edge (requires `npm run build`; needs Chrome or CHROME_PATH)
@@ -225,7 +231,8 @@ npm run screenshots # optional visual QA in real Chrome/Edge (requires `npm run 
 
 - `tests/api.test.mjs` covers health/security headers, auth validation, profile, job filtering/search/saving, resumes CRUD + ATS + tailor + ownership isolation, cover letters + checker, application kits + idempotency + auto-prepare + pipeline + dashboard, interview sessions + feedback, tools, AI settings key handling, API tokens, export, demo account and logout. The last block is a focused regression test for the local-writing fixes (canonical `DevOps` casing, no doubled periods in generated prose).
 - `npm run screenshots` writes every page (desktop + mobile) to `screenshots/` and fails on console errors, page errors, failed requests or horizontal overflow.
-- The current suite passes: **15/15 test blocks**, **11/11 smoke checks** (offline and with live feeds), **23/23 MCP checks**, with **0 console errors** across 21 screenshots.
+- `tests/apply.test.mjs` runs the real apply engine in Chromium against a local mock ATS (review mode never submits, auto mode submits only when complete, CAPTCHA stops the run, multi-step forms, daily caps, unverified submissions stay `ready`). `tests/admin.test.mjs` verifies admin endpoints return 401/403 for anonymous/member users and work for `ADMIN_EMAILS`/DB-flagged admins.
+- The current suite passes: **20/20 test blocks** (0 failures), **11/11 smoke checks** (offline and with live feeds), **23/23 MCP checks**, with **0 console errors** across 21 screenshots.
 
 ## Research behind the project
 
@@ -236,9 +243,9 @@ npm run screenshots # optional visual QA in real Chrome/Edge (requires `npm run 
 
 - Job sources are the public, keyless feeds listed above; OpenApply does not scrape logged-in job boards (LinkedIn, Indeed, etc.), and some niche roles may not appear.
 - Matching and ATS scores are deterministic heuristics — useful guidance, not hiring predictions.
-- "Auto-apply" means auto-**prepare**; final submission is always you.
+- The apply engine only drives allowlisted ATS forms (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Breezy HR, Recruitee). Workday/iCIMS and LinkedIn/Indeed are not automated; the default mode is review-first, and CAPTCHAs or missing Answer Bank answers stop a run for manual handling.
 - Without an AI key, writing is template-driven and factual rather than flowing prose; the built-in engine never invents experience, but you should always proofread generated documents.
-- No email/SMTP, password reset or multi-user admin UI (self-hosted single-tenant focus). Accounts are local and stored in SQLite.
+- No email/SMTP or password reset yet. Accounts are local and stored in SQLite; the Admin console (`/app/admin`) is limited to `ADMIN_EMAILS` / `users.is_admin` accounts and is a monitoring view, not a full user-management back office.
 - One Node process + SQLite is intended for personal or small-team use; there is no horizontal scaling story.
 - Live feeds depend on third-party availability and may change their formats; the fallback keeps the app usable, and `GET /api/jobs/status` shows which sources responded.
 
