@@ -6,7 +6,7 @@ Live job feed with fit scores · ATS resume builder · tailored application kits
 
 > Independent project. Not affiliated with AIApply or any job board. MIT licensed.
 
-**Deployment:** OpenApply is self-hosted and portable — deploy it on any Docker host or Node 22 server (see [DEPLOY.md](DEPLOY.md)). No public instance is bundled with the repository.
+**Live instance:** <https://openapply-production-d17edfae.up.railway.app> — public HTTPS on Railway (Docker + persistent volume). Deployment details in [DEPLOY.md](DEPLOY.md).
 
 ![OpenApply landing page](docs/screenshots/landing.png)
 

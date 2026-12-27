@@ -2,6 +2,33 @@
 
 OpenApply is a single Node 22 process that serves the built React SPA and the REST API from one port, using one SQLite file for storage. The repository ships a multi-stage `Dockerfile` (with headless Chromium for the apply engine) and a `docker-compose.yml`.
 
+## Current live deployment
+
+| Item | Value |
+| --- | --- |
+| Source | <https://github.com/karthik-suru/openapply> (public, MIT) |
+| Live app | <https://openapply-production-d17edfae.up.railway.app> |
+| Health check | <https://openapply-production-d17edfae.up.railway.app/api/health> |
+| Host | Railway — project `openapply`, service `openapply`, region `ams` (Amsterdam) |
+| Volume | `openapply-volume` (500 MB) mounted at `/app/data` |
+| Runtime | `Dockerfile` (`railway.json` selects the Dockerfile builder; health check `/api/health`) |
+| Data | SQLite at `/app/data/openapply.db` + receipt screenshots in `/app/data/apply-shots` |
+
+Environment variables set on the Railway service: `PORT=8787`, `APP_URL=https://openapply-production-d17edfae.up.railway.app`, `ADMIN_EMAILS=karthik939075@gmail.com,instaaid08@gmail.com`, `OPENAPPLY_OFFLINE=0`. The Dockerfile supplies `NODE_ENV=production`, `OPENAPPLY_DB`, `OPENAPPLY_CHROME_PATH` and `OPENAPPLY_CHROME_NO_SANDBOX`. `COOKIE_INSECURE` is left unset because Railway terminates HTTPS (session cookies are `Secure`).
+
+The container entrypoint (`docker-entrypoint.sh`) starts as root, fixes ownership of `/app/data` (Railway and Docker volumes mount owned by root), then drops privileges to the `node` user via `gosu` before launching the app.
+
+### Updating the Railway deployment
+
+```bash
+railway link                # select project openapply → service openapply
+railway up --service openapply --ci    # builds the Dockerfile and deploys
+railway logs --service openapply       # runtime logs
+railway variable set ADMIN_EMAILS=you@example.com --service openapply
+```
+
+Pushing to GitHub does not auto-deploy: this project is deployed from the local working copy with `railway up`. Variable changes trigger a Railway redeploy.
+
 ## Environment
 
 Create `.env` next to `docker-compose.yml` (or copy `.env.example`):
@@ -25,7 +52,7 @@ OPENAPPLY_OFFLINE=0
 Access the admin console (`/app/admin`) by signing in with an account whose email is listed in `ADMIN_EMAILS`. To grant the database flag instead:
 
 ```bash
-docker exec openapply node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('/app/data/openapply.db');db.prepare('UPDATE users SET is_admin = 1 WHERE email = ?').run('you@example.com');console.log('done')"
+docker exec openapply node --input-type=commonjs -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('/app/data/openapply.db');db.prepare('UPDATE users SET is_admin = 1 WHERE email = ?').run('you@example.com');console.log('done')"
 ```
 
 ## Deploy with Docker Compose
@@ -42,7 +69,7 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 Any platform that runs a Dockerfile with a persistent volume works:
 
-- **Railway** — deploy from this repo; attach a volume mounted at `/app/data`; set `ADMIN_EMAILS`, `APP_URL`, and `PORT=8787` (or let Railway inject `PORT`); generate a public domain.
+- **Railway** — `railway init`, `railway add --service openapply`, set `PORT=8787`, `APP_URL` and `ADMIN_EMAILS`, add a volume mounted at `/app/data`, then `railway up --service openapply --ci` and `railway domain --service openapply --port 8787`. The included `railway.json` selects the Dockerfile builder and `/api/health` health check. Railway's volume is mounted owned by root; `docker-entrypoint.sh` fixes ownership before dropping to the `node` user.
 - **Render** — create a Web Service from this repo using the `Dockerfile`; set `ADMIN_EMAILS` and `APP_URL`. Note: persistent disks require a paid instance; without one the SQLite file resets on every deploy/restart.
 - **Fly.io** — `fly launch --dockerfile Dockerfile`, create a volume (`fly volumes create openapply_data --size 1`), mount it at `/app/data`, set `ADMIN_EMAILS`, then `fly deploy`.
 - **Koyeb / Northflank / any Docker host** — build the Dockerfile, mount a persistent volume at `/app/data`, expose port `8787`.
