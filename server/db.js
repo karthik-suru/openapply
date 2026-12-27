@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS profiles (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   headline TEXT DEFAULT '',
@@ -82,6 +89,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   apply_url TEXT DEFAULT '',
   posted_at TEXT DEFAULT '',
   fetched_at TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL DEFAULT '',
+  last_seen_at TEXT NOT NULL DEFAULT '',
   UNIQUE(source, external_id)
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_posted ON jobs(posted_at);

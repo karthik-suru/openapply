@@ -336,3 +336,27 @@ export function extractJson(text) {
     return null;
   }
 }
+
+export function encryptApiKey(key) {
+  const ENCRYPTION_KEY = process.env.AI_KEY_ENCRYPTION_KEY || "";
+  if (!ENCRYPTION_KEY) return key;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(ENCRYPTION_KEY, "hex"), iv);
+  const encrypted = Buffer.concat([cipher.update(key), cipher.finalize()]);
+  return iv.toString("hex") + ":" + encrypted.toString("hex");
+}
+
+export function decryptApiKey(encrypted) {
+  const ENCRYPTION_KEY = process.env.AI_KEY_ENCRYPTION_KEY || "";
+  if (!ENCRYPTION_KEY) return encrypted;
+  try {
+    const parts = encrypted.split(":");
+    const iv = Buffer.from(parts[0], "hex");
+    const encryptedBuf = Buffer.from(parts[1], "hex");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", Buffer.from(ENCRYPTION_KEY, "hex"), iv);
+    const decrypted = Buffer.concat([decipher.update(encryptedBuf), decipher.finalize()]);
+    return decrypted.toString();
+  } catch {
+    return encrypted;
+  }
+}

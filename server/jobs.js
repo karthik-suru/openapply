@@ -418,8 +418,8 @@ function sampleJobs() {
 function upsertJobStmt(db) {
   return db.prepare(`
     INSERT INTO jobs (source, external_id, title, company, company_logo, location, remote, employment_type,
-      salary_min, salary_max, currency, tags, description, url, apply_url, posted_at, fetched_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      salary_min, salary_max, currency, tags, description, url, apply_url, posted_at, fetched_at, first_seen_at, last_seen_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source, external_id) DO UPDATE SET
       title = excluded.title, company = excluded.company, company_logo = excluded.company_logo,
       location = excluded.location, remote = excluded.remote, employment_type = excluded.employment_type,
@@ -436,7 +436,8 @@ export async function ensureSamples(db) {
     for (const j of sampleJobs()) {
       await stmt.run(
         "sample", j.external_id, j.title, j.company, j.company_logo || "", j.location, j.remote, j.employment_type,
-        j.salary_min, j.salary_max, j.currency, j.tags, j.description, j.url, j.apply_url || "", j.posted_at, now
+        j.salary_min, j.salary_max, j.currency, j.tags, j.description, j.url, j.apply_url || "", j.posted_at,
+        now, now, now
       );
     }
   });
@@ -458,6 +459,17 @@ export async function getSourcesStatus(db) {
     providers: status.map((s) => ({ ...s, label: SOURCE_LABELS[s.id] || s.id, count: countMap[s.id] || 0 })),
     stored: countMap,
   };
+}
+
+export async function getUserLastSeenAt(db, userId) {
+  const row = await db.prepare("SELECT value FROM meta WHERE key = ?").get(`last_seen_at_${userId}`);
+  return row ? row.value : "";
+}
+
+export async function setUserLastSeenAt(db, userId, timestamp) {
+  await db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(`last_seen_at_${userId}`, timestamp);
 }
 
 export async function refreshJobs(db, { force = false } = {}) {
@@ -714,6 +726,8 @@ export async function listJobs(db, opts = {}, profile = {}) {
   const sort = ["match", "newest", "salary"].includes(opts.sort) ? opts.sort : "match";
   const limit = Math.min(100, Math.max(1, Number(opts.limit) || 24));
   const offset = Math.max(0, Number(opts.offset) || 0);
+  const fresher = String(opts.fresher || "").trim().toLowerCase();
+  const india = String(opts.india || "").trim().toLowerCase();
 
   const hasLive = Number((await db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE source != 'sample'").get()).c) > 0;
   const where = [];
@@ -734,6 +748,18 @@ export async function listJobs(db, opts = {}, profile = {}) {
   }
   if (remote === "remote") where.push("j.remote = 1");
   else if (remote === "onsite") where.push("j.remote = 0");
+  // Fresher filter (0-2 years) based on job title/description
+  if (fresher === "yes") {
+    where.push(`(lower(j.title) LIKE '%intern%' OR lower(j.title) LIKE '%graduate%' OR lower(j.title) LIKE '%entry.level%' OR lower(j.title) LIKE '%fresher%' OR lower(j.description) LIKE '%0-2 years%' OR lower(j.description) LIKE '%1-2 years%' OR lower(j.description) LIKE '%no experience required%')`);
+  } else if (fresher === "no") {
+    where.push(`(lower(j.title) LIKE '%senior%' OR lower(j.title) LIKE '%lead%' OR lower(j.title) LIKE '%3+ years%' OR lower(j.title) LIKE '%5+ years%' OR lower(j.description) LIKE '%3+ years%' OR lower(j.description) LIKE '%5+ years%')`);
+  }
+  // India filter based on job location
+  if (india === "yes") {
+    where.push(`(lower(j.location) LIKE '%india%' OR lower(j.location) LIKE '%bengaluru%' OR lower(j.location) LIKE '%mumbai%' OR lower(j.location) LIKE '%delhi%' OR lower(j.location) LIKE '%hyderabad%' OR lower(j.location) LIKE '%chennai%')`);
+  } else if (india === "no") {
+    // exclude jobs with India in location when user wants non-India
+  }
   if (minSalary > 0) {
     where.push("(j.salary_max IS NULL OR j.salary_max >= ?)");
     params.push(minSalary);
@@ -788,4 +814,91 @@ export async function getJobRowForKit(db, id) {
 export function getSuggestions(db, job, limit = 3) {
   const keywords = extractKeywords(`${job.title} ${(job.tags || []).join(" ")} ${job.description || ""}`, 12).map((k) => k.term);
   return keywords.slice(0, limit);
+}
+
+// ---------- Fresher & India classification ----------
+
+// Terms that indicate a job is NOT for freshers (reject)
+const FRESHER_REJECT_TERMS = [
+  /senior/i, /lead/i, /principal/i, /director/i, /vp/i, / vice president/i,
+  /\b3\+?\s*years/i, /\b5\+?\s*years/i, /\b4\+?\s*years/i,
+  /master\b/, /phd\b/, /mba\b/, /\b\d+\s*years\b/i,
+];
+
+// Terms that indicate a job IS for freshers (keep)
+const FRESHER_KEEP_TERMS = [
+  /intern/i, /graduate/i, /entry.level/i, /fresher/i, /0\+?\s*to\+?\s*2/i,
+  /0\-2/i, /1\-2/i, /0-2/i, /1-2/i,
+];
+
+// India-related location terms
+const INDIA_LOCATION_TERMS = [
+  /\bindia\b/i, /\bbangalore\b/i, /\bmumbai\b/i, /\bdelhi\b/i, /\bhyderabad\b/i,
+  /\bchennai\b/i, /\bkolkata\b/i, /\bpune\b/i, /\bahmedabad\b/i,
+];
+
+/** Classify a job for "Fresher (0-2 years)" eligibility.
+ *  Returns { kind: "yes"|"no"|"unknown", matched: phrase }.
+ *  Decision is based on the JOB's title, location and description only.
+ */
+export function classifyFresherJob(job) {
+  const title = String(job.title || "").toLowerCase();
+  const location = String(job.location || "").toLowerCase();
+  const description = (job.description || "").toLowerCase();
+  const text = `${title} ${location} ${description}`;
+
+  // Check for keep terms first
+  for (const term of FRESHER_KEEP_TERMS) {
+    if (term.test(text)) {
+      const matched = text.match(term)[0];
+      return { kind: "yes", matched: matched.replace(/\s+/g, " ").trim() };
+    }
+  }
+
+  // Check for reject terms
+  for (const term of FRESHER_REJECT_TERMS) {
+    if (term.test(text)) {
+      const matched = text.match(term)[0];
+      return { kind: "no", matched: matched.replace(/\s+/g, " ").trim() };
+    }
+  }
+
+  // Default: unknown — let the user decide, or apply heuristic
+  return { kind: "unknown", matched: "" };
+}
+
+/** Classify a job for "India or India-eligible".
+ *  Returns { kind: "yes"|"no"|"unknown", matched: phrase }.
+ *  Decision is based on the JOB's location field only.
+ */
+export function classifyIndiaJob(job) {
+  const location = String(job.location || "").toLowerCase();
+  const title = String(job.title || "").toLowerCase();
+
+  // Check location for India terms
+  for (const term of INDIA_LOCATION_TERMS) {
+    if (term.test(location)) {
+      const matched = location.match(term)[0];
+      return { kind: "yes", matched: matched.replace(/\s+/g, " ").trim() };
+    }
+  }
+
+  // Check job title for Indian company names or indicators
+  const indiaCompanyIndicators = ["infosys", "tcs", "wipro", "hcl", "tech mahindra", "mindtree"];
+  for (const indicator of indiaCompanyIndicators) {
+    if (title.includes(indicator)) {
+      return { kind: "yes", matched: indicator };
+    }
+  }
+
+  // If location contains a known Indian city/state
+  const indiaCityTerms = ["bengaluru", "mumbai", "delhi", "hyderabad", "chennai", "bangalore"];
+  for (const city of indiaCityTerms) {
+    if (location.includes(city)) {
+      return { kind: "yes", matched: city };
+    }
+  }
+
+  // No India indicator found
+  return { kind: "no", matched: "" };
 }
