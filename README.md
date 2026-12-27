@@ -214,7 +214,7 @@ curl http://localhost:8787/api/health
 Or without Docker: `npm ci && npm run build`, then run `NODE_ENV=production TRUST_PROXY=1 PORT=8787 node server/index.js` behind Caddy/nginx with HTTPS.
 
 Key points:
-- Set `ADMIN_EMAILS=you@example.com` to unlock the Admin console at `/app/admin` (database flag: `UPDATE users SET is_admin = 1 WHERE email = '…'`).
+- Set `ADMIN_EMAILS=you@example.com` to unlock the Admin console at `/app/admin` (or database flag: `UPDATE users SET is_admin = 1 WHERE email = 'you@example.com'`).
 - `COOKIE_INSECURE=1` only while serving plain HTTP; behind HTTPS keep it unset so session cookies are `Secure`.
 - Data lives in the `/app/data` volume (`openapply.db` + `apply-shots/`). Back it up while the container is stopped or with `sqlite3 .backup`. All your data is that one file.
 - The public demo account (`demo@openapply.local` / `demo1234`) is for exploring the UI; do not put real personal data in it on a public instance.
