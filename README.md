@@ -6,7 +6,7 @@ Live job feed with fit scores · ATS resume builder · tailored application kits
 
 > Independent project. Not affiliated with AIApply or any job board. MIT licensed.
 
-**Live instance:** <http://152.228.243.69:8787> — self-hosted on the project's own VPS (plain HTTP while a domain/HTTPS is being set up; deployment details in [DEPLOY.md](DEPLOY.md)).
+**Deployment:** OpenApply is self-hosted and portable — deploy it on any Docker host or Node 22 server (see [DEPLOY.md](DEPLOY.md)). No public instance is bundled with the repository.
 
 ![OpenApply landing page](docs/screenshots/landing.png)
 
