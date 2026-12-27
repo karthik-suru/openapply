@@ -4,20 +4,21 @@ import { ensureDemoUser } from "./seed.js";
 import { refreshJobs } from "./jobs.js";
 
 const PORT = Number(process.env.PORT) || 8787;
-const { app, db } = createApp();
+const { app, db } = await createApp();
+try {
+  await ensureDemoUser(db);
+} catch (err) {
+  console.warn("[seed] demo user setup failed:", err.message);
+}
 
 const server = app.listen(PORT, () => {
   console.log(`\n  OpenApply is running → http://localhost:${PORT}`);
+  console.log(`  Storage: ${db.kind === "postgres" ? "PostgreSQL (DATABASE_URL)" : "SQLite (local file)"}`);
   console.log(`  Demo account: demo@openapply.local / demo1234 ("Try the demo" on the sign-in page)\n`);
   if (process.env.OPENAPPLY_OFFLINE !== "1") {
     refreshJobs(db).catch((err) => console.warn("[jobs] initial refresh failed:", err.message));
   } else {
     console.log("  OPENAPPLY_OFFLINE=1 — using bundled sample jobs only.\n");
-  }
-  try {
-    ensureDemoUser(db);
-  } catch (err) {
-    console.warn("[seed] demo user setup failed:", err.message);
   }
 });
 
@@ -31,8 +32,10 @@ server.on("error", (err) => {
 
 function shutdown() {
   server.close(() => {
-    try { db.close(); } catch { /* ignore */ }
-    process.exit(0);
+    Promise.resolve()
+      .then(() => db.close())
+      .catch(() => {})
+      .finally(() => process.exit(0));
   });
   setTimeout(() => process.exit(0), 1500).unref();
 }

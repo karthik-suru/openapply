@@ -5,8 +5,8 @@ import { getJobRowForKit } from "../jobs.js";
 import { analyzeResume, emptyResumeData, jobForPrompt, resumeForPrompt, sanitizeResumeData, tailorLocally } from "../resume.js";
 import { HttpError, nowISO, optionalString, parseJSON, requireString, toInt } from "../util.js";
 
-function ownedResume(db, userId, id) {
-  const row = db.prepare("SELECT * FROM resumes WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
+async function ownedResume(db, userId, id) {
+  const row = await db.prepare("SELECT * FROM resumes WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
   if (!row) throw new HttpError(404, "Resume not found");
   return row;
 }
@@ -15,19 +15,19 @@ function resumeMeta(row) {
   return { id: row.id, title: row.title, is_default: Boolean(row.is_default), created_at: row.created_at, updated_at: row.updated_at };
 }
 
-function syncProfileFromResume(db, userId, data) {
-  const profile = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId);
+async function syncProfileFromResume(db, userId, data) {
+  const profile = await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId);
   const summary = data.summary && data.summary.length >= 20 ? data.summary : profile?.summary || "";
   let skills = [];
   try { skills = JSON.parse(profile?.skills || "[]"); } catch { skills = []; }
   if (!skills.length && data.skills.length) skills = data.skills;
-  db.prepare(
+  await db.prepare(
     `UPDATE profiles SET headline = ?, phone = ?, location = ?, linkedin = ?, website = ?, summary = ?, skills = ?, updated_at = ? WHERE user_id = ?`
   ).run(data.headline || profile?.headline || "", data.contact.phone || profile?.phone || "", data.contact.location || profile?.location || "", data.contact.linkedin || profile?.linkedin || "", data.contact.website || profile?.website || "", summary, JSON.stringify(skills), nowISO(), userId);
 }
 
 async function tailorWithAI(db, userId, data, job) {
-  const cfg = resolveConfig(db, userId);
+  const cfg = await resolveConfig(db, userId);
   if (cfg.provider === "local") return null;
   const system =
     "You are an expert resume writer. Tailor an existing resume to a specific job description for ATS screening. " +
@@ -59,24 +59,24 @@ export function resumeRoutes(db) {
   router.use("/api/resumes", requireAuth);
   router.use("/api/ats", requireAuth);
 
-  router.get("/api/resumes", (req, res) => {
-    const rows = db.prepare("SELECT * FROM resumes WHERE user_id = ? ORDER BY is_default DESC, updated_at DESC").all(req.user.id);
-    const apps = db.prepare("SELECT resume_id, COUNT(*) AS c FROM applications WHERE user_id = ? AND resume_id IS NOT NULL GROUP BY resume_id").all(req.user.id);
-    const countMap = Object.fromEntries(apps.map((a) => [a.resume_id, a.c]));
+  router.get("/api/resumes", async (req, res) => {
+    const rows = await db.prepare("SELECT * FROM resumes WHERE user_id = ? ORDER BY is_default DESC, updated_at DESC").all(req.user.id);
+    const apps = await db.prepare("SELECT resume_id, COUNT(*) AS c FROM applications WHERE user_id = ? AND resume_id IS NOT NULL GROUP BY resume_id").all(req.user.id);
+    const countMap = Object.fromEntries(apps.map((a) => [a.resume_id, Number(a.c)]));
     res.json({ resumes: rows.map((r) => ({ ...resumeMeta(r), usedInApplications: countMap[r.id] || 0 })) });
   });
 
-  router.post("/api/resumes", (req, res) => {
-    const total = db.prepare("SELECT COUNT(*) AS c FROM resumes WHERE user_id = ?").get(req.user.id).c;
+  router.post("/api/resumes", async (req, res) => {
+    const total = Number((await db.prepare("SELECT COUNT(*) AS c FROM resumes WHERE user_id = ?").get(req.user.id)).c);
     if (total >= 50) throw new HttpError(400, "Resume limit reached (50). Delete an old resume first.");
     const title = optionalString(req.body?.title, "Title", { max: 140 }) || "New Resume";
     const now = nowISO();
     let data;
     if (req.body?.duplicateOf) {
-      const src = ownedResume(db, req.user.id, req.body.duplicateOf);
+      const src = await ownedResume(db, req.user.id, req.body.duplicateOf);
       data = sanitizeResumeData(parseJSON(src.data, {}));
     } else {
-      const profileRow = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id) || {};
+      const profileRow = (await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id)) || {};
       const profile = { ...profileRow, skills: parseJSON(profileRow.skills, []), summary: profileRow.summary || "" };
       data = emptyResumeData({
         name: req.user.name,
@@ -90,67 +90,67 @@ export function resumeRoutes(db) {
         skills: profile.skills || [],
       });
     }
-    const hasDefault = db.prepare("SELECT 1 FROM resumes WHERE user_id = ? AND is_default = 1").get(req.user.id);
-    const ins = db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    const hasDefault = await db.prepare("SELECT 1 FROM resumes WHERE user_id = ? AND is_default = 1").get(req.user.id);
+    const ins = await db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(
       req.user.id, title, hasDefault ? 0 : 1, JSON.stringify(data), now, now
     );
-    const row = db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
+    const row = await db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
     res.status(201).json({ resume: { ...resumeMeta(row), data: parseJSON(row.data, {}) } });
   });
 
-  router.get("/api/resumes/:id", (req, res) => {
-    const row = ownedResume(db, req.user.id, req.params.id);
+  router.get("/api/resumes/:id", async (req, res) => {
+    const row = await ownedResume(db, req.user.id, req.params.id);
     res.json({ resume: { ...resumeMeta(row), data: sanitizeResumeData(parseJSON(row.data, {})) } });
   });
 
-  router.put("/api/resumes/:id", (req, res) => {
-    const row = ownedResume(db, req.user.id, req.params.id);
+  router.put("/api/resumes/:id", async (req, res) => {
+    const row = await ownedResume(db, req.user.id, req.params.id);
     const title = req.body?.title !== undefined ? requireString(req.body.title, "Title", { min: 1, max: 140 }) : row.title;
     const data = req.body?.data !== undefined ? sanitizeResumeData(req.body.data) : sanitizeResumeData(parseJSON(row.data, {}));
-    db.prepare("UPDATE resumes SET title = ?, data = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(title, JSON.stringify(data), nowISO(), row.id, req.user.id);
+    await db.prepare("UPDATE resumes SET title = ?, data = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(title, JSON.stringify(data), nowISO(), row.id, req.user.id);
     if (row.is_default) {
-      syncProfileFromResume(db, req.user.id, data);
-      if (data.contact.fullName) db.prepare("UPDATE users SET name = ? WHERE id = ?").run(data.contact.fullName.slice(0, 80), req.user.id);
+      await syncProfileFromResume(db, req.user.id, data);
+      if (data.contact.fullName) await db.prepare("UPDATE users SET name = ? WHERE id = ?").run(data.contact.fullName.slice(0, 80), req.user.id);
     }
-    const updated = db.prepare("SELECT * FROM resumes WHERE id = ?").get(row.id);
+    const updated = await db.prepare("SELECT * FROM resumes WHERE id = ?").get(row.id);
     res.json({ resume: { ...resumeMeta(updated), data: parseJSON(updated.data, {}) } });
   });
 
-  router.delete("/api/resumes/:id", (req, res) => {
-    const row = ownedResume(db, req.user.id, req.params.id);
-    db.prepare("DELETE FROM resumes WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
+  router.delete("/api/resumes/:id", async (req, res) => {
+    const row = await ownedResume(db, req.user.id, req.params.id);
+    await db.prepare("DELETE FROM resumes WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
     if (row.is_default) {
-      const next = db.prepare("SELECT id FROM resumes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1").get(req.user.id);
-      if (next) db.prepare("UPDATE resumes SET is_default = 1 WHERE id = ?").run(next.id);
+      const next = await db.prepare("SELECT id FROM resumes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1").get(req.user.id);
+      if (next) await db.prepare("UPDATE resumes SET is_default = 1 WHERE id = ?").run(next.id);
     }
-    db.prepare("UPDATE applications SET resume_id = NULL WHERE user_id = ? AND resume_id = ?").run(req.user.id, row.id);
+    await db.prepare("UPDATE applications SET resume_id = NULL WHERE user_id = ? AND resume_id = ?").run(req.user.id, row.id);
     res.json({ ok: true });
   });
 
-  router.post("/api/resumes/:id/duplicate", (req, res) => {
-    const src = ownedResume(db, req.user.id, req.params.id);
+  router.post("/api/resumes/:id/duplicate", async (req, res) => {
+    const src = await ownedResume(db, req.user.id, req.params.id);
     const now = nowISO();
     const title = `${src.title} (copy)`.slice(0, 140);
-    const ins = db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)").run(
+    const ins = await db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)").run(
       req.user.id, title, src.data, now, now
     );
-    const row = db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
+    const row = await db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
     res.status(201).json({ resume: { ...resumeMeta(row), data: parseJSON(row.data, {}) } });
   });
 
-  router.post("/api/resumes/:id/default", (req, res) => {
-    const row = ownedResume(db, req.user.id, req.params.id);
-    db.prepare("UPDATE resumes SET is_default = 0 WHERE user_id = ?").run(req.user.id);
-    db.prepare("UPDATE resumes SET is_default = 1 WHERE id = ?").run(row.id);
-    syncProfileFromResume(db, req.user.id, sanitizeResumeData(parseJSON(row.data, {})));
+  router.post("/api/resumes/:id/default", async (req, res) => {
+    const row = await ownedResume(db, req.user.id, req.params.id);
+    await db.prepare("UPDATE resumes SET is_default = 0 WHERE user_id = ?").run(req.user.id);
+    await db.prepare("UPDATE resumes SET is_default = 1 WHERE id = ?").run(row.id);
+    await syncProfileFromResume(db, req.user.id, sanitizeResumeData(parseJSON(row.data, {})));
     res.json({ ok: true, id: row.id });
   });
 
   router.post("/api/resumes/:id/tailor", async (req, res) => {
-    const src = ownedResume(db, req.user.id, req.params.id);
+    const src = await ownedResume(db, req.user.id, req.params.id);
     const jobId = toInt(req.body?.jobId, 0);
     if (!jobId) throw new HttpError(400, "Choose a job to tailor for");
-    const job = getJobRowForKit(db, jobId);
+    const job = await getJobRowForKit(db, jobId);
     if (!job) throw new HttpError(404, "Job not found");
     const baseData = sanitizeResumeData(parseJSON(src.data, {}));
     const local = tailorLocally(baseData, job);
@@ -177,10 +177,10 @@ export function resumeRoutes(db) {
     const now = nowISO();
     const title = `Tailored — ${job.company} · ${job.title}`.slice(0, 140);
     // Copy contact/summary edits but keep improvements from AI/local.
-    const ins = db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)").run(
+    const ins = await db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)").run(
       req.user.id, title, JSON.stringify(sanitizeResumeData(result.data)), now, now
     );
-    const row = db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
+    const row = await db.prepare("SELECT * FROM resumes WHERE id = ?").get(Number(ins.lastInsertRowid));
     res.status(201).json({
       resume: { ...resumeMeta(row), data: parseJSON(row.data, {}) },
       method: result.method,
@@ -193,13 +193,13 @@ export function resumeRoutes(db) {
     });
   });
 
-  router.post("/api/ats", (req, res) => {
+  router.post("/api/ats", async (req, res) => {
     const b = req.body || {};
     let resumeData = null;
     let resumeText = "";
     let resumeId = null;
     if (b.resumeId) {
-      const row = ownedResume(db, req.user.id, b.resumeId);
+      const row = await ownedResume(db, req.user.id, b.resumeId);
       resumeId = row.id;
       resumeData = sanitizeResumeData(parseJSON(row.data, {}));
     } else {
@@ -208,7 +208,7 @@ export function resumeRoutes(db) {
     let jobDescription = optionalString(b.jobDescription, "Job description", { max: 20000 });
     let job = null;
     if (b.jobId) {
-      const jobRow = getJobRowForKit(db, toInt(b.jobId, 0));
+      const jobRow = await getJobRowForKit(db, toInt(b.jobId, 0));
       if (!jobRow) throw new HttpError(404, "Job not found");
       job = { id: jobRow.id, title: jobRow.title, company: jobRow.company };
       jobDescription = [jobRow.title, jobRow.company, jobRow.description].filter(Boolean).join("\n");

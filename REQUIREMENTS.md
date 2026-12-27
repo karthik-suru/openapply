@@ -8,7 +8,7 @@
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Node.js **22.5 or newer** | ✅ Already installed (22.17) | Only runtime requirement; uses Node's built-in SQLite. No Docker, Python, or database server. |
+| Node.js **22.5 or newer** | ✅ Already installed (22.17) | Only runtime requirement; uses Node's built-in SQLite (or PostgreSQL if you set `DATABASE_URL`). No Docker, Python, or database server needed for local use. |
 | Free port (default `8787`) | ✅ Default works | Change with `PORT=xxxx` in `.env` or the environment if taken. |
 | Dependencies installed | ✅ Done (`node_modules/` present) | On another machine: `npm install` (needs internet once). |
 | Disk space | ✅ A few hundred MB | ~150 MB `node_modules` + SQLite file that starts under 1 MB. |
@@ -45,10 +45,10 @@ These are the real "requirements from your end" for a public deployment. Nothing
 
 | # | Requirement | Recommended free option | Notes / cost |
 | --- | --- | --- | --- |
-| 1 | **A host that runs Node 22 and keeps a disk** | Your own PC/home server, an old laptop, Raspberry Pi, or a free-tier cloud VM | Serverless hosts (Vercel/Netlify) are not a drop-in fit because of SQLite + background refresh. Free VM tiers change often and may sleep. |
+| 1 | **A host that runs Node 22** | Your own PC/home server, an old laptop, Raspberry Pi, a free-tier cloud VM, or a container host like Railway | Use the local SQLite file with a persistent disk, or set `DATABASE_URL` to a free Neon/Supabase Postgres. Serverless hosts (Vercel/Netlify) are not a drop-in fit because of Chromium apply runs + background refresh. Free VM tiers change often and may sleep. |
 | 2 | **HTTPS + a URL** | [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (`cloudflared`, free, no domain needed for a quick tunnel) or [Caddy](https://caddyserver.com/) with a domain | A custom domain is optional; costs roughly $10–15/year if you want one. Caddy issues free Let's Encrypt certificates automatically. |
 | 3 | **Environment config** | Set `NODE_ENV=production`, `TRUST_PROXY=1`, `PORT`, and optionally `APP_URL` | See `.env.example`. `TRUST_PROXY=1` makes login rate limits see real client IPs behind the proxy. |
-| 4 | **Backups** | Copy `data/openapply.db` (plus `-wal`/`-shm` if running) on a schedule | One file holds everything; JSON export is built into Settings. |
+| 4 | **Backups** | Copy `data/openapply.db` (plus `-wal`/`-shm` if running) on a schedule, or use your Postgres provider's backups / `pg_dump` | SQLite: one file holds everything. Postgres: use snapshots or `pg_dump`. JSON export is built into Settings. |
 | 5 | **Demo account policy** | Change `demo@openapply.local` / `demo1234` password or remove the demo account before exposing publicly | Demo credentials are public in the README. `server/seed.js` handles seeding. |
 | 6 | **Signup policy** | Decide whether anyone may sign up or you pre-create accounts | Signup is open by default; rate-limited per IP. For a personal instance, remove/disable the signup route or keep the host unlisted. |
 | 7 | **Privacy / legal note** | Add a short statement of who operates the instance and what is stored | If only you use it, this is optional. If others do, tell them what is saved (profile, resumes, applications, optional AI key) and that data is sent to their chosen AI provider only when they enable one. |
@@ -100,7 +100,7 @@ You can answer these in one sentence each; defaults work if you skip them.
 | --- | --- | --- |
 | Web UI | React 19 + Vite built locally, served by Express | $0 |
 | API & auth | Express 5, scrypt, httpOnly cookies, hashed API tokens | $0 |
-| Storage | Node built-in `node:sqlite` in `data/openapply.db` | $0 |
+| Storage | Node built-in `node:sqlite` in `data/openapply.db`, or PostgreSQL via `DATABASE_URL` (Neon/Supabase/Railway free tiers) | $0 |
 | AI writing | Deterministic built-in engine by default; optional free OpenRouter/Gemini/Groq/Ollama | $0 |
 | Job data | Six keyless public feeds + sample fallback | $0 |
 | PDF export | Browser print dialog + print stylesheet | $0 |

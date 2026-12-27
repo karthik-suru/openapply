@@ -37,7 +37,7 @@ function sessionCookie(res) {
 }
 
 before(async () => {
-  const created = createApp({ dbPath: ":memory:" });
+  const created = await createApp({ dbPath: ":memory:" });
   db = created.db;
   server = await new Promise((resolve) => {
     const s = created.app.listen(0, "127.0.0.1", () => resolve(s));
@@ -74,20 +74,20 @@ before(async () => {
   assert.equal(answer.status, 201);
 
   const now = new Date().toISOString();
-  const job = db
+  const job = await db
     .prepare(
       `INSERT INTO jobs (source, external_id, title, company, location, remote, tags, description, url, apply_url, posted_at, fetched_at)
        VALUES ('greenhouse', 'admin-test-1', 'Platform Engineer', 'Acme', 'Remote', 1, '["Node.js"]', 'Build things.', 'https://example.com/job', 'https://boards.greenhouse.io/acme/jobs/1', ?, ?)`
     )
     .run(now, now);
-  const app = db
+  const app = await db
     .prepare(
       `INSERT INTO applications (user_id, job_id, status, note, created_at, updated_at, submitted_at)
        VALUES (?, ?, 'submitted', '', ?, ?, ?)`
     )
     .run(state.memberId, Number(job.lastInsertRowid), now, now, now);
   state.appId = Number(app.lastInsertRowid);
-  const run = db
+  const run = await db
     .prepare(
       `INSERT INTO apply_runs (user_id, application_id, job_id, mode, status, started_at)
        VALUES (?, ?, ?, 'auto', 'submitted', ?)`
@@ -100,7 +100,7 @@ after(async () => {
   delete process.env.ADMIN_EMAILS;
   await new Promise((resolve) => server.close(resolve));
   try {
-    db.close();
+    await db.close();
   } catch {
     /* ignore */
   }
@@ -169,7 +169,7 @@ test("admins can read overview, users, applications, answers, settings and usage
 });
 
 test("a database is_admin flag grants access even without ADMIN_EMAILS", async () => {
-  db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(state.adminId);
+  await db.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run(state.adminId);
   delete process.env.ADMIN_EMAILS;
 
   const me = await req("GET", "/api/auth/me", { cookie: state.adminCookie });

@@ -14,28 +14,29 @@ function getDb(req) {
 }
 
 // GET /api/admin/overview - headline counts for the admin dashboard
-router.get("/overview", requireAdmin, (req, res, next) => {
+router.get("/overview", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
-    const count = (sql) => db.prepare(sql).get().count;
-    res.json({
-      users: count("SELECT COUNT(*) AS count FROM users"),
-      applications: count("SELECT COUNT(*) AS count FROM applications"),
-      submitted: count("SELECT COUNT(*) AS count FROM applications WHERE status = 'submitted'"),
-      jobs: count("SELECT COUNT(*) AS count FROM jobs"),
-      applyRuns: count("SELECT COUNT(*) AS count FROM apply_runs"),
-      submittedRuns: count("SELECT COUNT(*) AS count FROM apply_runs WHERE status = 'submitted'"),
-    });
+    const count = async (sql) => Number((await db.prepare(sql).get()).count);
+    const [users, applications, submitted, jobs, applyRuns, submittedRuns] = await Promise.all([
+      count("SELECT COUNT(*) AS count FROM users"),
+      count("SELECT COUNT(*) AS count FROM applications"),
+      count("SELECT COUNT(*) AS count FROM applications WHERE status = 'submitted'"),
+      count("SELECT COUNT(*) AS count FROM jobs"),
+      count("SELECT COUNT(*) AS count FROM apply_runs"),
+      count("SELECT COUNT(*) AS count FROM apply_runs WHERE status = 'submitted'"),
+    ]);
+    res.json({ users, applications, submitted, jobs, applyRuns, submittedRuns });
   } catch (err) {
     next(err);
   }
 });
 
 // GET /api/admin/settings - apply settings across all users
-router.get("/settings", requireAdmin, (req, res, next) => {
+router.get("/settings", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
-    const settings = db
+    const settings = await db
       .prepare(
         `SELECT s.user_id, s.mode, s.daily_cap, s.min_score, s.include_cover_letter, s.updated_at,
                 u.email AS user_email, u.name AS user_name
@@ -51,7 +52,7 @@ router.get("/settings", requireAdmin, (req, res, next) => {
 });
 
 // GET /api/admin/applications - list applications with optional status/user filters
-router.get("/applications", requireAdmin, (req, res, next) => {
+router.get("/applications", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
     const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
@@ -71,7 +72,7 @@ router.get("/applications", requireAdmin, (req, res, next) => {
     }
     const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
 
-    const applications = db
+    const applications = await db
       .prepare(
         `SELECT a.id, a.user_id, u.email AS user_email, u.name AS user_name, a.job_id,
                 j.title, j.company, j.source, j.apply_url, a.status, a.created_at, a.submitted_at
@@ -84,9 +85,7 @@ router.get("/applications", requireAdmin, (req, res, next) => {
       )
       .all(...params, limit, offset);
 
-    const total = db
-      .prepare(`SELECT COUNT(*) AS count FROM applications a${where}`)
-      .get(...params).count;
+    const total = Number((await db.prepare(`SELECT COUNT(*) AS count FROM applications a${where}`).get(...params)).count);
 
     res.json({ applications, total });
   } catch (err) {
@@ -95,11 +94,11 @@ router.get("/applications", requireAdmin, (req, res, next) => {
 });
 
 // GET /api/admin/answers - answer bank entries across all users
-router.get("/answers", requireAdmin, (req, res, next) => {
+router.get("/answers", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
     const limit = toInt(req.query.limit, 100, { min: 1, max: 500 });
-    const answers = db
+    const answers = await db
       .prepare(
         `SELECT ab.id, ab.user_id, u.email AS user_email, ab.question, ab.answer, ab.category,
                 ab.created_at, ab.updated_at
@@ -116,14 +115,13 @@ router.get("/answers", requireAdmin, (req, res, next) => {
 });
 
 // GET /api/admin/users - user summaries
-router.get("/users", requireAdmin, (req, res, next) => {
+router.get("/users", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
     const limit = toInt(req.query.limit, 100, { min: 1, max: 500 });
-    const users = db
+    const users = (await db
       .prepare("SELECT id, email, name, is_admin, created_at FROM users ORDER BY created_at DESC, id DESC LIMIT ?")
-      .all(limit)
-      .map((row) => ({ ...row, is_admin: Boolean(row.is_admin) || isAdminEmail(row.email) }));
+      .all(limit)).map((row) => ({ ...row, is_admin: Boolean(row.is_admin) || isAdminEmail(row.email) }));
     res.json({ users });
   } catch (err) {
     next(err);
@@ -131,7 +129,7 @@ router.get("/users", requireAdmin, (req, res, next) => {
 });
 
 // GET /api/admin/usage - apply-run usage for today (day) or the last 7 days (week)
-router.get("/usage", requireAdmin, (req, res, next) => {
+router.get("/usage", requireAdmin, async (req, res, next) => {
   try {
     const db = getDb(req);
     const period = req.query.period === "week" ? "week" : "day";
@@ -140,15 +138,16 @@ router.get("/usage", requireAdmin, (req, res, next) => {
       period === "week" ? now.getTime() - 7 * 24 * 60 * 60 * 1000 : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
     ).toISOString();
 
-    const dailyUsage = db
+    // substr() on the ISO timestamp works identically on SQLite and Postgres.
+    const dailyUsage = await db
       .prepare(
-        `SELECT r.user_id, u.email AS user_email, DATE(r.started_at) AS date,
+        `SELECT r.user_id, MAX(u.email) AS user_email, substr(r.started_at, 1, 10) AS date,
                 COUNT(*) AS runs,
                 SUM(CASE WHEN r.status = 'submitted' THEN 1 ELSE 0 END) AS submitted
          FROM apply_runs r
          LEFT JOIN users u ON u.id = r.user_id
          WHERE r.started_at >= ?
-         GROUP BY r.user_id, DATE(r.started_at)
+         GROUP BY r.user_id, substr(r.started_at, 1, 10)
          ORDER BY date DESC`
       )
       .all(since);
@@ -160,10 +159,10 @@ router.get("/usage", requireAdmin, (req, res, next) => {
 });
 
 // GET /api/admin/receipts/:id - receipt metadata for one apply run (owner only)
-router.get("/receipts/:id", requireAuth, (req, res, next) => {
+router.get("/receipts/:id", requireAuth, async (req, res, next) => {
   try {
     const db = getDb(req);
-    const run = db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(toInt(req.params.id, 0));
+    const run = await db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(toInt(req.params.id, 0));
     if (!run) throw new HttpError(404, "Run not found");
     if (req.user.id !== run.user_id) throw new HttpError(403, "Not authorized to view this receipt");
     res.json({ run, receiptAvailable: Boolean(run.receipt_file) });

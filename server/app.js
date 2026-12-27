@@ -29,8 +29,10 @@ const CSP = [
   "form-action 'self'",
 ].join("; ");
 
-export function createApp({ dbPath } = {}) {
-  const db = openDb(dbPath);
+// Creates the Express app and opens its storage backend (PostgreSQL when
+// DATABASE_URL is set, otherwise SQLite at dbPath / OPENAPPLY_DB).
+export async function createApp({ dbPath, databaseUrl } = {}) {
+  const db = await openDb(dbPath, { databaseUrl });
   const app = express();
   app.disable("x-powered-by");
   if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);

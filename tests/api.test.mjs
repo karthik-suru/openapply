@@ -54,7 +54,7 @@ function grabCookie(setCookies) {
 }
 
 before(async () => {
-  const created = createApp({ dbPath: ":memory:" });
+  const created = await createApp({ dbPath: ":memory:" });
   db = created.db;
   server = await new Promise((resolve) => {
     const s = created.app.listen(0, "127.0.0.1", () => resolve(s));
@@ -65,7 +65,7 @@ before(async () => {
 after(async () => {
   await new Promise((resolve) => server.close(resolve));
   try {
-    db.close();
+    await db.close();
   } catch {
     /* ignore */
   }

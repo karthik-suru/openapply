@@ -77,7 +77,7 @@ Distilled from the public flow, the core job-to-be-done is:
 2. *Don't send the same resume everywhere.* → tailored resume copy + matching cover letter in one kit.
 3. *Don't lose track of what was sent.* → pipeline board with statuses and links to generated documents.
 4. *Prepare for the interview once someone replies.* → role-specific questions, outlines, and feedback.
-5. *Own my data and not pay a subscription for template AI.* → self-hosted MIT app, local SQLite, free AI or none.
+5. *Own my data and not pay a subscription for template AI.* → self-hosted MIT app, your own SQLite file or PostgreSQL database, free AI or none.
 
 OpenApply covers 1–5. The one thing it intentionally does not do is press "submit" on third-party sites for you.
 
@@ -111,7 +111,7 @@ OpenApply covers 1–5. The one thing it intentionally does not do is press "sub
 | UI | React 19 + TypeScript + Vite 8 + react-router-dom 7 + lucide-react (ISC) | All MIT/ISC; fast build (~1s), simple static output served by the API. |
 | Styling | Hand-written CSS partials, tokens + responsive + print CSS | No UI kit licence or Tailwind toolchain; full control of the distinctive indigo/lime design; Inter + Sora from Google Fonts with system fallbacks. |
 | API | Node.js 22 + Express 5 | MIT; one runtime for frontend build scripts and backend. |
-| Database | Node built-in `node:sqlite` | Zero dependencies, zero native builds, zero DB server; single file, trivial backup/export. (Node 22 prints an ExperimentalWarning — harmless.) |
+| Database | PostgreSQL (`pg`) when `DATABASE_URL` is set; Node built-in `node:sqlite` otherwise | SQLite: zero dependencies, zero native builds, zero DB server; single file, trivial backup. Postgres: same SQL through a thin async adapter, for managed hosts and no-disk deployments (free Neon/Supabase tiers). |
 | Auth | Own scrypt + httpOnly cookie sessions + hashed personal API tokens | No paid auth provider; no secrets in the repo. |
 | MCP | `@modelcontextprotocol/sdk` + `zod` | MIT; official SDK, local stdio transport. |
 | Tests/QA | `node:test`, `playwright-core` + system Chrome | Built-in test runner; no browser download needed if Chrome/Edge is installed. |
@@ -163,7 +163,7 @@ Design consequences:
 4. **Clean-room branding.** No AIApply logo, copy, layout clone, or trademark use beyond nominative comparison ("AIApply" named factually with a no-affiliation disclaimer).
 5. **Public data only.** Keyless, publicly documented job APIs; respect their fair use with a 30-minute server-side cache.
 6. **AI transparency.** Outputs distinguish AI-generated from built-in templates; no claims that AI-written content is human-written; the user is always the final reviewer.
-7. **Data ownership.** One SQLite file + JSON export; no analytics or third-party trackers. Google Fonts is the only external asset request from the browser (and degrades gracefully offline).
+7. **Data ownership.** Your SQLite file or your Postgres database + JSON export; no analytics or third-party trackers. Google Fonts is the only external asset request from the browser (and degrades gracefully offline).
 
 ---
 

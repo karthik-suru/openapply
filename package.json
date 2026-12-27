@@ -14,6 +14,7 @@
     "smoke": "node scripts/smoke.mjs",
     "mcp": "node mcp/server.mjs",
     "mcp:check": "node scripts/mcp-check.mjs",
+    "pg:verify": "node scripts/pg-verify.mjs",
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "lucide-react": "^1.96.0",
+    "pg": "^8.23.1",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -33,6 +35,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.1.0",
+    "pg-mem": "^3.0.14",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

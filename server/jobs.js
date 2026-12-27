@@ -3,7 +3,7 @@
 // boards and Ashby job boards (all public, no API keys required).
 import { extractKeywords, containsTerm } from "./resume.js";
 import { escapeLike } from "./util.js";
-import { getMeta, setMeta } from "./db.js";
+import { getMeta, setMeta, tx } from "./db.js";
 
 export const SOURCE_LABELS = {
   remotive: "Remotive",
@@ -429,29 +429,31 @@ function upsertJobStmt(db) {
   `);
 }
 
-export function ensureSamples(db) {
+export async function ensureSamples(db) {
   const stmt = upsertJobStmt(db);
   const now = new Date().toISOString();
-  for (const j of sampleJobs()) {
-    stmt.run(
-      "sample", j.external_id, j.title, j.company, j.company_logo || "", j.location, j.remote, j.employment_type,
-      j.salary_min, j.salary_max, j.currency, j.tags, j.description, j.url, j.apply_url || "", j.posted_at, now
-    );
-  }
+  await tx(db, async () => {
+    for (const j of sampleJobs()) {
+      await stmt.run(
+        "sample", j.external_id, j.title, j.company, j.company_logo || "", j.location, j.remote, j.employment_type,
+        j.salary_min, j.salary_max, j.currency, j.tags, j.description, j.url, j.apply_url || "", j.posted_at, now
+      );
+    }
+  });
 }
 
-export function getSourcesStatus(db) {
+export async function getSourcesStatus(db) {
   let status = [];
   try {
-    status = JSON.parse(getMeta(db, "jobs_sources", "[]"));
+    status = JSON.parse((await getMeta(db, "jobs_sources", "[]")) || "[]");
   } catch {
     status = [];
   }
-  const counts = db.prepare("SELECT source, COUNT(*) AS count FROM jobs GROUP BY source").all();
-  const countMap = Object.fromEntries(counts.map((c) => [c.source, c.count]));
-  const hasLive = counts.some((c) => c.source !== "sample" && c.count > 0);
+  const counts = await db.prepare("SELECT source, COUNT(*) AS count FROM jobs GROUP BY source").all();
+  const countMap = Object.fromEntries(counts.map((c) => [c.source, Number(c.count)]));
+  const hasLive = counts.some((c) => c.source !== "sample" && Number(c.count) > 0);
   return {
-    lastRefresh: getMeta(db, "jobs_last_refresh", ""),
+    lastRefresh: (await getMeta(db, "jobs_last_refresh", "")) || "",
     hasLive,
     providers: status.map((s) => ({ ...s, label: SOURCE_LABELS[s.id] || s.id, count: countMap[s.id] || 0 })),
     stored: countMap,
@@ -459,7 +461,7 @@ export function getSourcesStatus(db) {
 }
 
 export async function refreshJobs(db, { force = false } = {}) {
-  const last = Date.parse(getMeta(db, "jobs_last_refresh", "") || 0) || 0;
+  const last = Date.parse((await getMeta(db, "jobs_last_refresh", "")) || 0) || 0;
   const fresh = Date.now() - last < REFRESH_MINUTES * 60 * 1000;
   if (!force && fresh) return getSourcesStatus(db);
   if (state.inflight) return state.inflight;
@@ -468,9 +470,9 @@ export async function refreshJobs(db, { force = false } = {}) {
     const offline = process.env.OPENAPPLY_OFFLINE === "1";
     const status = [];
     if (offline) {
-      ensureSamples(db);
-      setMeta(db, "jobs_last_refresh", new Date().toISOString());
-      setMeta(db, "jobs_sources", JSON.stringify([{ id: "sample", ok: true, error: "", offline: true }]));
+      await ensureSamples(db);
+      await setMeta(db, "jobs_last_refresh", new Date().toISOString());
+      await setMeta(db, "jobs_sources", JSON.stringify([{ id: "sample", ok: true, error: "", offline: true }]));
       return getSourcesStatus(db);
     }
     const settled = await Promise.allSettled(
@@ -487,22 +489,21 @@ export async function refreshJobs(db, { force = false } = {}) {
       const id = PROVIDERS[i].id;
       if (s.status === "fulfilled" && s.value.rows.length) {
         anyOk = true;
-        db.exec("BEGIN");
         try {
-          for (const j of s.value.rows) {
-            if (!j.title || !j.company) continue;
-            stmt.run(
-              id, String(j.external_id).slice(0, 240), String(j.title).slice(0, 200), String(j.company).slice(0, 160),
-              String(j.company_logo || "").slice(0, 500), String(j.location || "").slice(0, 200), j.remote ? 1 : 0,
-              String(j.employment_type || "").slice(0, 80), j.salary_min ?? null, j.salary_max ?? null,
-              String(j.currency || "USD").slice(0, 8), JSON.stringify(j.tags || []).slice(0, 2000),
-              String(j.description || ""), String(j.url || "").slice(0, 600), String(j.apply_url || j.url || "").slice(0, 600),
-              j.posted_at || now, now
-            );
-          }
-          db.exec("COMMIT");
+          await tx(db, async () => {
+            for (const j of s.value.rows) {
+              if (!j.title || !j.company) continue;
+              await stmt.run(
+                id, String(j.external_id).slice(0, 240), String(j.title).slice(0, 200), String(j.company).slice(0, 160),
+                String(j.company_logo || "").slice(0, 500), String(j.location || "").slice(0, 200), j.remote ? 1 : 0,
+                String(j.employment_type || "").slice(0, 80), j.salary_min ?? null, j.salary_max ?? null,
+                String(j.currency || "USD").slice(0, 8), JSON.stringify(j.tags || []).slice(0, 2000),
+                String(j.description || ""), String(j.url || "").slice(0, 600), String(j.apply_url || j.url || "").slice(0, 600),
+                j.posted_at || now, now
+              );
+            }
+          });
         } catch (err) {
-          db.exec("ROLLBACK");
           status.push({ id, ok: false, error: `Database error: ${err.message}` });
           continue;
         }
@@ -512,9 +513,9 @@ export async function refreshJobs(db, { force = false } = {}) {
         status.push({ id, ok: false, error });
       }
     }
-    ensureSamples(db);
-    setMeta(db, "jobs_last_refresh", new Date().toISOString());
-    setMeta(db, "jobs_sources", JSON.stringify(status));
+    await ensureSamples(db);
+    await setMeta(db, "jobs_last_refresh", new Date().toISOString());
+    await setMeta(db, "jobs_sources", JSON.stringify(status));
     if (!anyOk) console.warn("[jobs] All live feeds failed; using sample listings.", status.map((s) => `${s.id}: ${s.error}`).join("; "));
     return getSourcesStatus(db);
   })();
@@ -657,11 +658,11 @@ export function computeMatch(job, profile = {}) {
   };
 }
 
-function attachUserState(db, jobs, userId) {
+async function attachUserState(db, jobs, userId) {
   if (!userId || !jobs.length) return jobs;
-  const savedRows = db.prepare("SELECT job_id FROM saved_jobs WHERE user_id = ?").all(userId);
+  const savedRows = await db.prepare("SELECT job_id FROM saved_jobs WHERE user_id = ?").all(userId);
   const savedSet = new Set(savedRows.map((r) => r.job_id));
-  const appRows = db.prepare("SELECT id, job_id, status, cover_letter_id, resume_id FROM applications WHERE user_id = ? ORDER BY id DESC").all(userId);
+  const appRows = await db.prepare("SELECT id, job_id, status, cover_letter_id, resume_id FROM applications WHERE user_id = ? ORDER BY id DESC").all(userId);
   const appMap = new Map();
   for (const a of appRows) if (!appMap.has(a.job_id)) appMap.set(a.job_id, { id: a.id, status: a.status });
   return jobs.map((j) => ({
@@ -671,8 +672,8 @@ function attachUserState(db, jobs, userId) {
   }));
 }
 
-export function getProfileForMatching(db, userId) {
-  const row = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId);
+export async function getProfileForMatching(db, userId) {
+  const row = await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId);
   const defaults = { target_roles: [], target_locations: [], skills: [], remote_only: 0, min_salary: 0, years_experience: 0 };
   if (!row) return defaults;
   let roles = [], locs = [], skills = [];
@@ -680,7 +681,7 @@ export function getProfileForMatching(db, userId) {
   try { locs = JSON.parse(row.target_locations || "[]"); } catch { /* ignore */ }
   try { skills = JSON.parse(row.skills || "[]"); } catch { /* ignore */ }
   if (!skills.length) {
-    const resume = db.prepare("SELECT data FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(userId);
+    const resume = await db.prepare("SELECT data FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(userId);
     if (resume) {
       try {
         const data = JSON.parse(resume.data);
@@ -699,7 +700,7 @@ export function getProfileForMatching(db, userId) {
   };
 }
 
-export function listJobs(db, opts = {}, profile = {}) {
+export async function listJobs(db, opts = {}, profile = {}) {
   const userId = opts.userId || null;
   const q = String(opts.q || "").trim().toLowerCase();
   const source = String(opts.source || "").trim();
@@ -714,7 +715,7 @@ export function listJobs(db, opts = {}, profile = {}) {
   const limit = Math.min(100, Math.max(1, Number(opts.limit) || 24));
   const offset = Math.max(0, Number(opts.offset) || 0);
 
-  const hasLive = db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE source != 'sample'").get().c > 0;
+  const hasLive = Number((await db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE source != 'sample'").get()).c) > 0;
   const where = [];
   const params = [];
   if (source) {
@@ -742,7 +743,7 @@ export function listJobs(db, opts = {}, profile = {}) {
     params.push(userId);
   }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT j.id, j.source, j.external_id, j.title, j.company, j.company_logo, j.location, j.remote, j.employment_type,
               j.salary_min, j.salary_max, j.currency, j.tags, substr(j.description, 1, 1600) AS description,
@@ -759,7 +760,7 @@ export function listJobs(db, opts = {}, profile = {}) {
   }
   const total = jobs.length;
   const page = jobs.slice(offset, offset + limit);
-  const withState = attachUserState(db, page, userId);
+  const withState = await attachUserState(db, page, userId);
   return {
     jobs: withState.map((j) => ({ ...j, description: (j.description || "").slice(0, 600) })),
     total,
@@ -770,17 +771,17 @@ export function listJobs(db, opts = {}, profile = {}) {
   };
 }
 
-export function getJobById(db, id, profile = {}, userId = null) {
-  const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
+export async function getJobById(db, id, profile = {}, userId = null) {
+  const row = await db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
   if (!row) return null;
   const job = parseJob(row);
   job.match = computeMatch(job, profile);
-  const [withState] = attachUserState(db, [job], userId);
+  const [withState] = await attachUserState(db, [job], userId);
   return withState;
 }
 
-export function getJobRowForKit(db, id) {
-  const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
+export async function getJobRowForKit(db, id) {
+  const row = await db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
   return parseJob(row);
 }
 

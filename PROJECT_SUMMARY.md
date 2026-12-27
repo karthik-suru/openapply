@@ -88,19 +88,19 @@ Build a free, open-source, self-hosted alternative to AIApply that enables auton
 
 **Tech Stack:**
 - **Framework**: Vite 8 + React 19 + TypeScript 7 + react-router-dom 7
-- **Backend**: Express 5 + built-in `node:sqlite` + dotenv + ESM
+- **Backend**: Express 5 + dotenv + ESM
 - **CSS**: lucide-react + hand-written CSS (no library components needed)
-- **Database**: Experimental SQLite (production-ready, no external DB needed)
+- **Database**: PostgreSQL (`pg`) when `DATABASE_URL` is set; built-in `node:sqlite` as the zero-config local/test fallback. One async store interface in `server/db.js` hides the dialect differences (placeholders, `LIKE`→`ILIKE`, `INSERT OR IGNORE`, `RETURNING id`).
 - **AI Providers**: `local` deterministic default; optional `openrouter`, `gemini`, `groq`, `ollama`, `custom`
 - **Fallback**: Failed AI calls fall back to local
 - **Browser Automation**: `playwright-core` (devDependency) drives system Chrome/Edge (no bundled 300MB browser download)
-- **Environment Variables**: `.env` for `GEMINI_API_KEY`, `OPENAPPLY_CHROME_PATH`, `OPENAPPLY_RECEIPT_DIR`, `OPENAPPLY_ALLOW_LOCAL`
-- **Build**: `npm run build` → `tsc --noEmit && vite build` (CSS 108.00 kB gzip, JS 470.99 kB gzip)
-- **Tests**: `npm test` → 16 suites, 0 failures; `npm run smoke` → 11/11 offline, 11/11 online
+- **Environment Variables**: `.env` for `DATABASE_URL` (Postgres), `OPENAPPLY_DB` (SQLite path), `GEMINI_API_KEY`, `OPENAPPLY_CHROME_PATH`, `OPENAPPLY_RECEIPT_DIR`, `OPENAPPLY_ALLOW_LOCAL`
+- **Build**: `npm run build` → `tsc --noEmit && vite build` (CSS 108.00 kB gzip, JS 480.61 kB gzip)
+- **Tests**: `npm test` → 22 tests, 0 failures; `npm run smoke` → 11/11; `npm run mcp:check` → 23/23; `npm run pg:verify` → 46/46 against real PostgreSQL
 
 **Key Architecture Decisions:**
 1. **ESM only** — no CommonJS mixing
-2. **Node:sqlite experimental** — accepted warning, no external DB dependency
+2. **Dual storage, Postgres first for hosted use** — `DATABASE_URL` selects PostgreSQL (Neon/Supabase/Railway/self-hosted); SQLite stays the zero-config local and test backend. No ORM; a small async adapter keeps the rest of the code in one SQL style.
 3. **playwright-core** — system Chrome/Edge paths, no bundled download
 4. **Zod** for schema validation
 5. **MCP SDK** for model context protocol
@@ -135,7 +135,7 @@ Inspired by and referencing these GitHub projects/findings:
    
 2. **Architecture**:
    - Vite 8 + React 19 + TS 7 + react-router-dom 7 + lucide-react + hand-written CSS
-   - Express 5 + node:sqlite + dotenv + ESM
+   - Express 5 + PostgreSQL (`pg`) / `node:sqlite` fallback + dotenv + ESM
    - playwright-core for browser automation (system Chrome/Edge paths)
    - Zod for schema validation
    - Modular route structure: `server/routes/` (apply, admin, jobs, accounts, practice)

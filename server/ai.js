@@ -86,16 +86,16 @@ function envKeyFor(provider) {
   return "";
 }
 
-export function getSavedSettings(db, userId) {
-  const row = db.prepare("SELECT * FROM settings WHERE user_id = ?").get(userId);
+export async function getSavedSettings(db, userId) {
+  const row = await db.prepare("SELECT * FROM settings WHERE user_id = ?").get(userId);
   return (
     row || { user_id: userId, ai_provider: "", ai_model: "", ai_api_key: "", ai_base_url: "" }
   );
 }
 
-export function publicSettings(db, userId) {
-  const s = getSavedSettings(db, userId);
-  const cfg = resolveConfig(db, userId);
+export async function publicSettings(db, userId) {
+  const s = await getSavedSettings(db, userId);
+  const cfg = await resolveConfig(db, userId);
   return {
     provider: cfg.provider,
     model: cfg.model,
@@ -113,8 +113,8 @@ export function publicSettings(db, userId) {
   };
 }
 
-export function resolveConfig(db, userId, override = {}) {
-  const saved = getSavedSettings(db, userId);
+export async function resolveConfig(db, userId, override = {}) {
+  const saved = await getSavedSettings(db, userId);
   let provider = (override.provider || saved.ai_provider || process.env.AI_PROVIDER || "").trim().toLowerCase();
   if (!provider) {
     if (process.env.OPENROUTER_API_KEY) provider = "openrouter";
@@ -261,11 +261,11 @@ export async function chat(cfg, { system, prompt, temperature = 0.4, maxTokens =
 }
 
 export async function chatForUser(db, userId, opts) {
-  return chat(resolveConfig(db, userId), opts);
+  return chat(await resolveConfig(db, userId), opts);
 }
 
 export async function testProvider(db, userId, override = {}) {
-  const cfg = resolveConfig(db, userId, override);
+  const cfg = await resolveConfig(db, userId, override);
   if (cfg.provider === "local") return { ok: true, provider: "local", model: "", message: "Built-in templates are active. No external AI needed." };
   const started = Date.now();
   const result = await chat(cfg, {
@@ -284,7 +284,7 @@ export async function testProvider(db, userId, override = {}) {
 }
 
 export async function listModels(db, userId, override = {}) {
-  const cfg = resolveConfig(db, userId, override);
+  const cfg = await resolveConfig(db, userId, override);
   if (cfg.provider === "local") return [];
   if (cfg.provider === "gemini") {
     const res = await fetchWithTimeout(`${cfg.baseUrl}/models?key=${encodeURIComponent(cfg.apiKey)}`, {}, 30000);

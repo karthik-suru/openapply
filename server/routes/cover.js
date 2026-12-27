@@ -8,8 +8,8 @@ import { HttpError, nowISO, optionalString, parseJSON, requireString, toInt } fr
 
 const TONES = new Set(["professional", "enthusiastic", "concise", "confident"]);
 
-function ownedLetter(db, userId, id) {
-  const row = db.prepare("SELECT * FROM cover_letters WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
+async function ownedLetter(db, userId, id) {
+  const row = await db.prepare("SELECT * FROM cover_letters WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
   if (!row) throw new HttpError(404, "Cover letter not found");
   return row;
 }
@@ -22,7 +22,7 @@ function letterShape(row) {
 }
 
 async function generateWithAI(db, userId, data, job, tone) {
-  const cfg = resolveConfig(db, userId);
+  const cfg = await resolveConfig(db, userId);
   if (cfg.provider === "local") return null;
   const system =
     "You are an expert cover letter writer for job seekers. Write a tailored cover letter of 170-280 words in 3-5 short paragraphs. " +
@@ -41,8 +41,8 @@ export function coverRoutes(db) {
   const router = Router();
   router.use("/api/cover-letters", requireAuth);
 
-  router.get("/api/cover-letters", (req, res) => {
-    const rows = db
+  router.get("/api/cover-letters", async (req, res) => {
+    const rows = await db
       .prepare(
         `SELECT c.id, c.resume_id, c.job_id, c.title, c.tone, c.method, c.created_at, c.updated_at,
                 substr(c.body, 1, 180) AS snippet, j.title AS job_title, j.company AS job_company
@@ -53,11 +53,11 @@ export function coverRoutes(db) {
     res.json({ letters: rows });
   });
 
-  router.get("/api/cover-letters/:id", (req, res) => {
-    const row = ownedLetter(db, req.user.id, req.params.id);
+  router.get("/api/cover-letters/:id", async (req, res) => {
+    const row = await ownedLetter(db, req.user.id, req.params.id);
     let job = null;
     if (row.job_id) {
-      const j = getJobRowForKit(db, row.job_id);
+      const j = await getJobRowForKit(db, row.job_id);
       if (j) job = { id: j.id, title: j.title, company: j.company };
     }
     res.json({ coverLetter: { ...letterShape(row), job } });
@@ -67,8 +67,8 @@ export function coverRoutes(db) {
     const b = req.body || {};
     const tone = TONES.has(b.tone) ? b.tone : "professional";
     const resumeRow = b.resumeId
-      ? db.prepare("SELECT * FROM resumes WHERE id = ? AND user_id = ?").get(toInt(b.resumeId, 0), req.user.id)
-      : db.prepare("SELECT * FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(req.user.id);
+      ? await db.prepare("SELECT * FROM resumes WHERE id = ? AND user_id = ?").get(toInt(b.resumeId, 0), req.user.id)
+      : await db.prepare("SELECT * FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(req.user.id);
     if (b.resumeId && !resumeRow) throw new HttpError(404, "Resume not found");
     let data;
     if (resumeRow) data = sanitizeResumeData(parseJSON(resumeRow.data, {}));
@@ -77,7 +77,7 @@ export function coverRoutes(db) {
     let job = null;
     let jobId = null;
     if (b.jobId) {
-      job = getJobRowForKit(db, toInt(b.jobId, 0));
+      job = await getJobRowForKit(db, toInt(b.jobId, 0));
       if (!job) throw new HttpError(404, "Job not found");
       jobId = job.id;
     } else {
@@ -107,10 +107,10 @@ export function coverRoutes(db) {
     }
     const now = nowISO();
     const title = (b.title ? optionalString(b.title, "Title", { max: 160 }) : local.title).slice(0, 160);
-    const ins = db
+    const ins = await db
       .prepare("INSERT INTO cover_letters (user_id, resume_id, job_id, title, tone, body, method, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(req.user.id, resumeRow?.id || null, jobId, title, tone, body, method, now, now);
-    const row = db.prepare("SELECT * FROM cover_letters WHERE id = ?").get(Number(ins.lastInsertRowid));
+    const row = await db.prepare("SELECT * FROM cover_letters WHERE id = ?").get(Number(ins.lastInsertRowid));
     res.status(201).json({
       coverLetter: { ...letterShape(row), job: { id: job.id || null, title: job.title, company: job.company } },
       method, model, fallbackReason: fallbackReason || undefined,
@@ -118,19 +118,19 @@ export function coverRoutes(db) {
     });
   });
 
-  router.put("/api/cover-letters/:id", (req, res) => {
-    const row = ownedLetter(db, req.user.id, req.params.id);
+  router.put("/api/cover-letters/:id", async (req, res) => {
+    const row = await ownedLetter(db, req.user.id, req.params.id);
     const title = req.body?.title !== undefined ? requireString(req.body.title, "Title", { min: 1, max: 160 }) : row.title;
     const body = req.body?.body !== undefined ? requireString(req.body.body, "Body", { min: 1, max: 12000 }) : row.body;
-    db.prepare("UPDATE cover_letters SET title = ?, body = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(title, body, nowISO(), row.id, req.user.id);
-    const updated = db.prepare("SELECT * FROM cover_letters WHERE id = ?").get(row.id);
+    await db.prepare("UPDATE cover_letters SET title = ?, body = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(title, body, nowISO(), row.id, req.user.id);
+    const updated = await db.prepare("SELECT * FROM cover_letters WHERE id = ?").get(row.id);
     res.json({ coverLetter: letterShape(updated) });
   });
 
-  router.delete("/api/cover-letters/:id", (req, res) => {
-    const row = ownedLetter(db, req.user.id, req.params.id);
-    db.prepare("DELETE FROM cover_letters WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
-    db.prepare("UPDATE applications SET cover_letter_id = NULL WHERE user_id = ? AND cover_letter_id = ?").run(req.user.id, row.id);
+  router.delete("/api/cover-letters/:id", async (req, res) => {
+    const row = await ownedLetter(db, req.user.id, req.params.id);
+    await db.prepare("DELETE FROM cover_letters WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
+    await db.prepare("UPDATE applications SET cover_letter_id = NULL WHERE user_id = ? AND cover_letter_id = ?").run(req.user.id, row.id);
     res.json({ ok: true });
   });
 

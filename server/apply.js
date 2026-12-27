@@ -282,9 +282,9 @@ function formProblems() {
 
 // ---------- Context & browser helpers ----------
 
-export function buildApplyContext(db, userId, application) {
-  const user = db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(userId) || {};
-  const profileRow = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId) || {};
+export async function buildApplyContext(db, userId, application) {
+  const user = (await db.prepare("SELECT id, name, email FROM users WHERE id = ?").get(userId)) || {};
+  const profileRow = (await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId)) || {};
   let skills = [];
   try {
     skills = JSON.parse(profileRow.skills || "[]");
@@ -301,7 +301,7 @@ export function buildApplyContext(db, userId, application) {
   const fullName = base.contact.fullName || user.name || "";
   const { first, last } = splitName(fullName);
   const location = base.contact.location || profileRow.location || "";
-  const settings = getApplySettings(db, userId);
+  const settings = await getApplySettings(db, userId);
   return {
     profile: {
       fullName,
@@ -319,7 +319,7 @@ export function buildApplyContext(db, userId, application) {
     resume: true,
     coverLetter: settings.includeCoverLetter && application.coverLetter?.body ? application.coverLetter.body : "",
     coverTitle: application.coverLetter?.title || "Cover letter",
-    bank: listBank(db, userId),
+    bank: await listBank(db, userId),
     useCoverLetter: settings.includeCoverLetter,
   };
 }
@@ -553,25 +553,25 @@ export async function runApplication(db, userId, appId, opts = {}) {
   const uid = Number(userId);
   if (active.has(uid)) throw new HttpError(409, "An apply run is already in progress. Wait for it to finish, then try again.");
 
-  const application = getApplicationDetail(db, userId, appId);
+  const application = await getApplicationDetail(db, userId, appId);
   if (!application) throw new HttpError(404, "Application not found");
   if (["submitted", "interview", "offer"].includes(application.status)) {
     throw new HttpError(409, "This application is already marked as submitted. Change its status first if you need to re-apply.");
   }
-  const settings = getApplySettings(db, userId);
+  const settings = await getApplySettings(db, userId);
   const applyUrl = testUrl || application.job?.applyUrl || application.job?.url || "";
   const ats = detectAts(applyUrl, { allowLocal: Boolean(testUrl) || process.env.OPENAPPLY_ALLOW_LOCAL === "1" });
   const now = new Date();
   const startedAt = nowISO();
 
   if (auto && submit) {
-    const used = submissionsToday(db, userId, now);
+    const used = await submissionsToday(db, userId, now);
     if (used >= settings.dailyCap) {
       throw new HttpError(429, `Daily auto-submit cap reached (${settings.dailyCap} applications today). Raise the cap in Auto-Apply settings or continue tomorrow.`);
     }
   }
 
-  const ins = db
+  const ins = await db
     .prepare("INSERT INTO apply_runs (user_id, application_id, job_id, mode, status, site, apply_url, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)")
     .run(uid, application.id, application.jobId, submit ? "auto" : "review", ats?.label || "", String(applyUrl).slice(0, 600), startedAt);
   const runId = Number(ins.lastInsertRowid);
@@ -579,15 +579,15 @@ export async function runApplication(db, userId, appId, opts = {}) {
   const log = [];
   const fields = [];
   const unresolved = [];
-  const finish = (status, extra = {}) => {
+  const finish = async (status, extra = {}) => {
     const finishedAt = nowISO();
-    db.prepare(
+    await db.prepare(
       "UPDATE apply_runs SET status = ?, log = ?, fields = ?, unresolved = ?, confirmation = ?, receipt_file = ?, error = ?, finished_at = ? WHERE id = ?"
     ).run(status, JSON.stringify(log.slice(0, 200)), JSON.stringify(fields.slice(0, 200)), JSON.stringify(unresolved.slice(0, 50)), extra.confirmation || "", extra.receipt || "", extra.error || "", finishedAt, runId);
     if (status === "submitted" && application.status === "ready") {
-      db.prepare("UPDATE applications SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(finishedAt, finishedAt, application.id, uid);
+      await db.prepare("UPDATE applications SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(finishedAt, finishedAt, application.id, uid);
     }
-    return parseRun(db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(runId));
+    return parseRun(await db.prepare("SELECT * FROM apply_runs WHERE id = ?").get(runId));
   };
 
   if (!ats) {
@@ -602,7 +602,7 @@ export async function runApplication(db, userId, appId, opts = {}) {
   active.add(uid);
   let browser;
   try {
-    const ctx = buildApplyContext(db, userId, application);
+    const ctx = await buildApplyContext(db, userId, application);
     if (!ctx.profile.email || !ctx.profile.fullName) {
       throw new HttpError(400, "Add your name and email to your profile before applying.");
     }

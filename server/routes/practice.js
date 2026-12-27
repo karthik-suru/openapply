@@ -10,7 +10,7 @@ import { sanitizeResumeData } from "../resume.js";
 import { clamp, HttpError, nowISO, optionalString, parseJSON, requireString, toInt, toStringArray } from "../util.js";
 
 async function aiOrNull(db, userId, opts, validate) {
-  const cfg = resolveConfig(db, userId);
+  const cfg = await resolveConfig(db, userId);
   if (cfg.provider === "local") return null;
   if (cfg.keyRequired && !cfg.apiKey) return null;
   const { text, provider, model } = await chat(cfg, opts);
@@ -20,14 +20,14 @@ async function aiOrNull(db, userId, opts, validate) {
   return { ...clean, provider, model };
 }
 
-function defaultResumeData(db, userId) {
-  const row = db.prepare("SELECT data FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(userId);
+async function defaultResumeData(db, userId) {
+  const row = await db.prepare("SELECT data FROM resumes WHERE user_id = ? ORDER BY is_default DESC, id ASC LIMIT 1").get(userId);
   if (!row) return null;
   return sanitizeResumeData(parseJSON(row.data, {}));
 }
 
-function ownedSession(db, userId, id) {
-  const row = db.prepare("SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
+async function ownedSession(db, userId, id) {
+  const row = await db.prepare("SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?").get(toInt(id, 0), userId);
   if (!row) throw new HttpError(404, "Interview session not found");
   return row;
 }
@@ -56,8 +56,8 @@ export function practiceRoutes(db) {
   router.use("/api/tools", requireAuth);
 
   // ---------- Interview practice ----------
-  router.get("/api/interview/sessions", (req, res) => {
-    const rows = db.prepare("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY id DESC").all(req.user.id);
+  router.get("/api/interview/sessions", async (req, res) => {
+    const rows = await db.prepare("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY id DESC").all(req.user.id);
     res.json({
       sessions: rows.map((r) => {
         const s = sessionShape(r);
@@ -71,13 +71,13 @@ export function practiceRoutes(db) {
     let job = null;
     let role = optionalString(req.body?.role, "Role", { max: 140 });
     if (jobId) {
-      job = getJobRowForKit(db, jobId);
+      job = await getJobRowForKit(db, jobId);
       if (!job) throw new HttpError(404, "Job not found");
       if (!role) role = job.title;
     }
     if (!role) throw new HttpError(400, "Enter the role you are preparing for (or pick a job)");
     const difficulty = ["starter", "standard", "senior"].includes(req.body?.difficulty) ? req.body.difficulty : "standard";
-    const resume = defaultResumeData(db, req.user.id);
+    const resume = await defaultResumeData(db, req.user.id);
     const skills = resume?.skills?.length ? resume.skills.slice(0, 10) : [];
     let questions = generateQuestionsLocal({ role, job, difficulty, skills });
     let method = "local";
@@ -121,25 +121,25 @@ export function practiceRoutes(db) {
         fallbackReason = err.message || "AI question generation failed; using the built-in question bank.";
       }
     }
-    const ins = db
+    const ins = await db
       .prepare("INSERT INTO interview_sessions (user_id, role, job_id, difficulty, questions, answers, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)")
       .run(req.user.id, role.slice(0, 140), jobId, difficulty, JSON.stringify(questions), nowISO());
-    const row = db.prepare("SELECT * FROM interview_sessions WHERE id = ?").get(Number(ins.lastInsertRowid));
+    const row = await db.prepare("SELECT * FROM interview_sessions WHERE id = ?").get(Number(ins.lastInsertRowid));
     res.status(201).json({ session: sessionShape(row), method, model, fallbackReason: fallbackReason || undefined });
   });
 
-  router.get("/api/interview/sessions/:id", (req, res) => {
-    res.json({ session: sessionShape(ownedSession(db, req.user.id, req.params.id)) });
+  router.get("/api/interview/sessions/:id", async (req, res) => {
+    res.json({ session: sessionShape(await ownedSession(db, req.user.id, req.params.id)) });
   });
 
-  router.delete("/api/interview/sessions/:id", (req, res) => {
-    const row = ownedSession(db, req.user.id, req.params.id);
-    db.prepare("DELETE FROM interview_sessions WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
+  router.delete("/api/interview/sessions/:id", async (req, res) => {
+    const row = await ownedSession(db, req.user.id, req.params.id);
+    await db.prepare("DELETE FROM interview_sessions WHERE id = ? AND user_id = ?").run(row.id, req.user.id);
     res.json({ ok: true });
   });
 
   router.post("/api/interview/sessions/:id/answer", async (req, res) => {
-    const row = ownedSession(db, req.user.id, req.params.id);
+    const row = await ownedSession(db, req.user.id, req.params.id);
     const questionId = requireString(req.body?.questionId, "Question id", { max: 20 });
     const answer = requireString(req.body?.answer, "Answer", { min: 10, max: 5000 });
     const questions = parseJSON(row.questions, []);
@@ -148,7 +148,7 @@ export function practiceRoutes(db) {
     const local = evaluateAnswerLocal(question, answer);
     let feedback = { ...local, method: "local" };
     let fallbackReason = "";
-    const cfg = resolveConfig(db, req.user.id);
+    const cfg = await resolveConfig(db, req.user.id);
     if (req.body?.useAI !== false && cfg.provider !== "local" && (!cfg.keyRequired || cfg.apiKey)) {
       try {
         const ai = await aiOrNull(
@@ -191,25 +191,25 @@ export function practiceRoutes(db) {
     }
     const answers = parseJSON(row.answers, {});
     answers[questionId] = { ...feedback, answer, at: nowISO() };
-    db.prepare("UPDATE interview_sessions SET answers = ? WHERE id = ? AND user_id = ?").run(JSON.stringify(answers), row.id, req.user.id);
-    res.json({ feedback, fallbackReason: fallbackReason || undefined, session: sessionShape(db.prepare("SELECT * FROM interview_sessions WHERE id = ?").get(row.id)) });
+    await db.prepare("UPDATE interview_sessions SET answers = ? WHERE id = ? AND user_id = ?").run(JSON.stringify(answers), row.id, req.user.id);
+    res.json({ feedback, fallbackReason: fallbackReason || undefined, session: sessionShape(await db.prepare("SELECT * FROM interview_sessions WHERE id = ?").get(row.id)) });
   });
 
-  router.post("/api/interview/sessions/:id/sample", (req, res) => {
-    const row = ownedSession(db, req.user.id, req.params.id);
+  router.post("/api/interview/sessions/:id/sample", async (req, res) => {
+    const row = await ownedSession(db, req.user.id, req.params.id);
     const questions = parseJSON(row.questions, []);
     const question = questions.find((q) => q.id === req.body?.questionId);
     if (!question) throw new HttpError(400, "Question not found in this session");
-    const resume = defaultResumeData(db, req.user.id);
+    const resume = await defaultResumeData(db, req.user.id);
     res.json({ sample: resume ? sampleAnswerLocal(question, resume) : { text: "Add your experience in the resume builder to get a personalised sample answer.", note: "You can still use the STAR outline." } });
   });
 
-  router.post("/api/interview/sessions/:id/outline", (req, res) => {
-    const row = ownedSession(db, req.user.id, req.params.id);
+  router.post("/api/interview/sessions/:id/outline", async (req, res) => {
+    const row = await ownedSession(db, req.user.id, req.params.id);
     const questions = parseJSON(row.questions, []);
     const question = questions.find((q) => q.id === req.body?.questionId);
     if (!question) throw new HttpError(400, "Question not found in this session");
-    const resume = defaultResumeData(db, req.user.id);
+    const resume = await defaultResumeData(db, req.user.id);
     res.json({ outline: starOutlineLocal(question, resume) });
   });
 

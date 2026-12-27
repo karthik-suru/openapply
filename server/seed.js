@@ -93,15 +93,15 @@ const DEMO_PROFILE = {
   summary: DEMO_RESUME.summary,
 };
 
-export function createUserWithDefaults(db, { name, email, password, roleHint = "" }) {
+export async function createUserWithDefaults(db, { name, email, password, roleHint = "" }) {
   const now = nowISO();
   const emailLower = email.trim().toLowerCase();
-  const ins = db
+  const ins = await db
     .prepare("INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)")
     .run(emailLower, name.trim(), hashPassword(password), now);
   const userId = Number(ins.lastInsertRowid);
 
-  db.prepare(
+  await db.prepare(
     `INSERT INTO profiles (user_id, headline, phone, location, linkedin, website, years_experience, target_roles, target_locations, remote_only, min_salary, currency, skills, summary, updated_at)
      VALUES (?, '', '', '', '', '', 0, ?, '[]', 0, 0, 'USD', '[]', '', ?)`
   ).run(userId, JSON.stringify(roleHint ? [roleHint] : []), now);
@@ -117,42 +117,51 @@ export function createUserWithDefaults(db, { name, email, password, roleHint = "
     certifications: [],
     languages: [],
   };
-  db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, 'My Resume', 1, ?, ?, ?)").run(
+  await db.prepare("INSERT INTO resumes (user_id, title, is_default, data, created_at, updated_at) VALUES (?, 'My Resume', 1, ?, ?, ?)").run(
     userId,
     JSON.stringify(data),
     now,
     now
   );
-  db.prepare("INSERT INTO settings (user_id, ai_provider, ai_model, ai_api_key, ai_base_url, updated_at) VALUES (?, '', '', '', '', ?)").run(userId, now);
+  await db.prepare("INSERT INTO settings (user_id, ai_provider, ai_model, ai_api_key, ai_base_url, updated_at) VALUES (?, '', '', '', '', ?)").run(userId, now);
   return { id: userId, email: emailLower, name: name.trim(), created_at: now };
 }
 
-export function ensureDemoUser(db) {
-  const existing = db.prepare("SELECT * FROM users WHERE email = ?").get(DEMO_EMAIL);
+export async function ensureDemoUser(db) {
+  const existing = await db.prepare("SELECT * FROM users WHERE email = ?").get(DEMO_EMAIL);
   if (existing) return { user: { id: existing.id, email: existing.email, name: existing.name, created_at: existing.created_at }, created: false };
   const now = nowISO();
-  const user = createUserWithDefaults(db, { name: "Alex Morgan", email: DEMO_EMAIL, password: DEMO_PASSWORD });
+  let user;
+  try {
+    user = await createUserWithDefaults(db, { name: "Alex Morgan", email: DEMO_EMAIL, password: DEMO_PASSWORD });
+  } catch (err) {
+    // Two concurrent "Try the demo" clicks on a fresh database: the loser
+    // re-reads the account the winner just created.
+    const winner = await db.prepare("SELECT * FROM users WHERE email = ?").get(DEMO_EMAIL);
+    if (winner) return { user: { id: winner.id, email: winner.email, name: winner.name, created_at: winner.created_at }, created: false };
+    throw err;
+  }
   const p = DEMO_PROFILE;
-  db.prepare(
+  await db.prepare(
     `UPDATE profiles SET headline=?, phone=?, location=?, linkedin=?, website=?, years_experience=?, target_roles=?, target_locations=?, remote_only=?, min_salary=?, currency=?, skills=?, summary=?, updated_at=? WHERE user_id=?`
   ).run(p.headline, p.phone, p.location, p.linkedin, p.website, p.years_experience, JSON.stringify(p.target_roles), JSON.stringify(p.target_locations), p.remote_only, p.min_salary, p.currency, JSON.stringify(p.skills), p.summary, now, user.id);
-  db.prepare("UPDATE resumes SET title='Senior Frontend Engineer — Master', is_default=1, data=?, updated_at=? WHERE user_id=?").run(JSON.stringify(DEMO_RESUME), now, user.id);
+  await db.prepare("UPDATE resumes SET title='Senior Frontend Engineer — Master', is_default=1, data=?, updated_at=? WHERE user_id=?").run(JSON.stringify(DEMO_RESUME), now, user.id);
 
-  ensureSamples(db);
-  const findSample = (ext) => db.prepare("SELECT id FROM jobs WHERE source='sample' AND external_id=?").get(ext)?.id;
-  const jobFrontend = findSample("sample-frontend-engineer");
-  const jobDevops = findSample("sample-devops");
-  const jobBackend = findSample("sample-backend-engineer");
-  const jobMl = findSample("sample-ml-engineer");
+  await ensureSamples(db);
+  const findSample = async (ext) => (await db.prepare("SELECT id FROM jobs WHERE source='sample' AND external_id=?").get(ext))?.id;
+  const jobFrontend = await findSample("sample-frontend-engineer");
+  const jobDevops = await findSample("sample-devops");
+  const jobBackend = await findSample("sample-backend-engineer");
+  const jobMl = await findSample("sample-ml-engineer");
   if (jobFrontend) {
-    const kit = createKit(db, user.id, jobFrontend);
-    db.prepare("UPDATE applications SET status='submitted', note=?, submitted_at=?, updated_at=? WHERE id=?").run(
+    const kit = await createKit(db, user.id, jobFrontend);
+    await db.prepare("UPDATE applications SET status='submitted', note=?, submitted_at=?, updated_at=? WHERE id=?").run(
       "Referred by Maya. Follow up with the hiring manager on Friday.", now, now, kit.application.id
     );
   }
-  if (jobDevops) createKit(db, user.id, jobDevops);
+  if (jobDevops) await createKit(db, user.id, jobDevops);
   for (const jid of [jobBackend, jobMl].filter(Boolean)) {
-    db.prepare("INSERT OR IGNORE INTO saved_jobs (user_id, job_id, created_at) VALUES (?, ?, ?)").run(user.id, jid, now);
+    await db.prepare("INSERT OR IGNORE INTO saved_jobs (user_id, job_id, created_at) VALUES (?, ?, ?)").run(user.id, jid, now);
   }
   return { user, created: true };
 }

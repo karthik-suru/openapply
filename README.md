@@ -21,7 +21,7 @@ npm start
 
 Click **"Try the live demo account"** on the sign-in page (or use `demo@openapply.local` / `demo1234`). The demo account is seeded with a realistic persona (Alex Morgan, senior frontend engineer), resumes, cover letters, applications and job data so every screen is populated immediately.
 
-**Requirements:** Node.js **22.5+** (tested on 22.17; uses the built-in `node:sqlite`, no native modules, no external database). Works on Windows, macOS and Linux.
+**Requirements:** Node.js **22.5+** (tested on 22.17; uses the built-in `node:sqlite`, no native modules). Works on Windows, macOS and Linux. Out of the box it needs no external database — SQLite is the zero-config default — and you can point it at PostgreSQL instead by setting `DATABASE_URL` (Neon, Supabase, Railway or your own server).
 
 For development with hot reload:
 
@@ -41,7 +41,7 @@ npm run dev      # Vite on :5173 proxies /api to Express on :8787
 | **Cover letters** | Generated from your real resume content against a job or pasted description, in four tones (professional, enthusiastic, concise, confident). Edit, copy, download `.txt`, and run a cover-letter check (structure, evidence, fit, length). |
 | **Interview prep** | Mock interview sessions (Starter / Standard / Senior) for a role or a specific job. Model answers, STAR outlines, and structured feedback on your typed answers with scores and improvement tips. |
 | **Career tools** | Follow-up email writer (post-interview thank-you, post-apply nudge, networking intro), LinkedIn headline generator, bullet booster, cover letter check, pasted-resume quick scan. |
-| **Your data** | Everything lives in one SQLite file you own. One-click JSON export of profile, resumes, letters, applications and settings. |
+| **Your data** | Everything lives in a database you control — a single SQLite file by default, or PostgreSQL when `DATABASE_URL` is set. One-click JSON export of profile, resumes, letters, applications and settings. |
 | **MCP server** | Expose your job search to Claude Desktop / Claude Code / Cursor / any MCP client through a local stdio MCP server authenticated with a personal API token. |
 
 ### Screenshots
@@ -67,7 +67,7 @@ OpenApply ships a **review-first apply engine** for direct employer ATS forms. T
 
 Without any configuration, OpenApply uses its **built-in engine** — deterministic code that writes tailorings, cover letters, questions, feedback and tools locally on your server. It is instant, private, free and always available. Badges on generated output show whether it came from the built-in engine or a real AI model.
 
-If you want richer writing, add a free AI provider key in **Settings → AI provider** (keys are stored per user in your local SQLite database, so keep `data/openapply.db` private) or via `.env`:
+If you want richer writing, add a free AI provider key in **Settings → AI provider** (keys are stored per user in your database — SQLite file or Postgres — so keep it private) or via `.env`:
 
 | Provider | Default model | Key | Notes |
 | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ API keys are never returned to the browser after saving (only `hasKey: true`). K
 
 ## Job data — honest by design
 
-- Live feeds are **public, keyless APIs**: Remotive, Jobicy, Himalayas, Arbeitnow, RemoteOK and five Greenhouse company boards. Results are cached in SQLite for 30 minutes (the Jobs page shows feed status per source and a Refresh button).
+- Live feeds are **public, keyless APIs**: Remotive, Jobicy, Himalayas, Arbeitnow, RemoteOK and five Greenhouse company boards. Results are cached in the database for 30 minutes (the Jobs page shows feed status per source and a Refresh button).
 - If every feed is unreachable, or `OPENAPPLY_OFFLINE=1` is set, OpenApply falls back to ten clearly labelled **sample listings** (badge: "Sample listing"). They are realistic fictional roles for exploring the product; they carry **no fabricated external URL** and are hidden automatically as soon as live jobs exist. Sample companies are fictional.
 
 ## MCP server & personal API
@@ -130,7 +130,9 @@ Copy `.env.example` to `.env`. Everything is optional; sensible defaults apply.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP port |
-| `OPENAPPLY_DB` | `./data/openapply.db` | SQLite database file (`:memory:` supported for tests) |
+| `DATABASE_URL` | — | PostgreSQL connection string (`postgres://…`). When set, PostgreSQL is used instead of SQLite; the schema is created/migrated on startup. Works with Neon, Supabase, Railway and self-hosted Postgres. |
+| `OPENAPPLY_DB` | `./data/openapply.db` | SQLite file, used when `DATABASE_URL` is unset (`:memory:` supported for tests) |
+| `PG_POOL_MAX` | `10` | PostgreSQL connection pool size |
 | `OPENAPPLY_OFFLINE` | `0` | `1` = skip live feeds, use sample listings only |
 | `APP_URL` | `http://localhost:8787` | Public URL (OpenRouter referer header) |
 | `NODE_ENV` | — | `production` adds the `Secure` flag to the session cookie (use behind HTTPS) |
@@ -145,14 +147,22 @@ Copy `.env.example` to `.env`. Everything is optional; sensible defaults apply.
 | `OPENAPPLY_RECEIPT_DIR` | `./data/apply-shots` | Where confirmation screenshots are saved |
 | `OPENAPPLY_API_URL` / `OPENAPPLY_API_TOKEN` | — | Read by `mcp/server.mjs` only |
 
+### Storage: SQLite by default, PostgreSQL when you want it
+
+- **SQLite (`OPENAPPLY_DB`, default `./data/openapply.db`)** — zero config. Good for local use, tests and single-volume containers.
+- **PostgreSQL (`DATABASE_URL`)** — set the standard `postgresql://user:pass@host:5432/db?sslmode=require` URL and OpenApply uses Postgres for everything (users, sessions, profiles, resumes, jobs cache, applications, answer bank, apply runs, admin data). Tables are created on first start inside the connected database/schema; no manual migration step. Works with free tiers from **Neon** and **Supabase**, Railway's Postgres, or your own server. `sslmode=require`/`verify-full` are honoured; `PG_POOL_MAX` tunes the pool (default 10).
+- The schema is recreated automatically; there is no automatic data copy from an existing SQLite file. Live jobs are re-fetched on start and the demo account is re-seeded, so the only thing worth migrating by hand is real user accounts/content (export JSON from the old instance first).
+
 ## Architecture
 
 ```
 openapply/
 ├─ server/                 Express 5 API (ESM, no build step)
 │  ├─ index.js             boot: dotenv, listen, demo seed, initial job refresh
-│  ├─ app.js               createApp({dbPath}) — middleware, routes, SPA fallback, error handler
-│  ├─ db.js                node:sqlite schema + helpers
+│  ├─ app.js               createApp({dbPath, databaseUrl}) — middleware, routes, SPA fallback, error handler
+│  ├─ db.js                one async store interface over PostgreSQL (`pg`) or SQLite (`node:sqlite`)
+│  ├─ apply-store.js       apply settings, answer bank and run log persistence
+│  ├─ apply.js / apply-lib.js / browser.js   review-first apply engine (allowlisted ATS only)
 │  ├─ auth.js              scrypt passwords, httpOnly cookie sessions, hashed API tokens
 │  ├─ ai.js                provider registry, OpenAI-compatible/Gemini clients, fallback
 │  ├─ resume.js            ATS analysis, keyword extraction, local tailoring
@@ -161,7 +171,7 @@ openapply/
 │  ├─ kit.js               application kit creation + auto-prepare
 │  ├─ interview.js         question bank, local feedback, tools logic
 │  ├─ seed.js              demo account
-│  └─ routes/              account · jobs · resumes · cover · applications · practice
+│  └─ routes/              account · jobs · resumes · cover · applications · practice · apply · admin
 ├─ src/                    React 19 + TypeScript + Vite 8 SPA
 │  ├─ pages/               Landing, Login, Signup, Dashboard, Jobs, JobDetail, Resumes,
 │  │                       ResumeEditor, CoverLetters, Applications, InterviewPrep, Tools, Settings
@@ -170,12 +180,12 @@ openapply/
 │  ├─ lib/                 typed API client, formatting, shared types
 │  └─ styles/              hand-written CSS partials (no Tailwind), print + responsive rules
 ├─ mcp/server.mjs          MCP stdio server (official SDK + zod)
-├─ scripts/                smoke.mjs, mcp-check.mjs, screenshots.mjs
-├─ tests/api.test.mjs      integration tests (node:test, real HTTP, in-memory SQLite)
+├─ scripts/                smoke.mjs, mcp-check.mjs, screenshots.mjs, pg-verify.mjs
+├─ tests/                  api · admin · apply · db-postgres (node:test, real HTTP, in-memory SQLite)
 └─ docs, screenshots/
 ```
 
-**Stack:** React 19, TypeScript, Vite, react-router-dom, lucide-react, hand-written CSS (Inter + Sora via Google Fonts, system fallback); Express 5, Node built-in `node:sqlite`, `dotenv`, `@modelcontextprotocol/sdk`, `zod`. No paid services, no telemetry, no external DB, no ORM.
+**Stack:** React 19, TypeScript, Vite, react-router-dom, lucide-react, hand-written CSS (Inter + Sora via Google Fonts, system fallback); Express 5, `pg` (PostgreSQL) with Node's built-in `node:sqlite` as the zero-config fallback — one small async store interface in `server/db.js`, no ORM, no paid services, no telemetry; `dotenv`, `@modelcontextprotocol/sdk`, `zod`, `playwright-core` (system Chromium for apply runs).
 
 **Security notes:** passwords hashed with scrypt + per-user salt; sessions are random 256-bit httpOnly, SameSite=Lax cookies (30 days); API tokens stored as SHA-256 hashes, shown once; rate limits on login/signup/demo; strict CSP on HTML responses, `X-Frame-Options: DENY`, `nosniff`; 1 MB JSON body cap; error handler never leaks stack traces; all user-owned rows are queried by `user_id`; AI keys are never sent back to clients. No default admin account or hard-coded secrets — change the demo password or disable the demo account by not seeding it / editing the database for public deployments.
 
@@ -203,7 +213,7 @@ Every error is JSON `{ "error": "message" }`.
 
 ## Deploying it for real (still free)
 
-OpenApply is a single Node 22 process serving the built SPA and API, backed by one SQLite file. The repo includes a multi-stage `Dockerfile` (with headless Chromium for apply runs) and a `docker-compose.yml` — full instructions in [DEPLOY.md](DEPLOY.md).
+OpenApply is a single Node 22 process serving the built SPA and API, backed by PostgreSQL (`DATABASE_URL`) or one SQLite file. The repo includes a multi-stage `Dockerfile` (with headless Chromium for apply runs) and a `docker-compose.yml` — full instructions in [DEPLOY.md](DEPLOY.md).
 
 ```bash
 cp .env.example .env   # edit ADMIN_EMAILS and APP_URL
@@ -216,23 +226,25 @@ Or without Docker: `npm ci && npm run build`, then run `NODE_ENV=production TRUS
 Key points:
 - Set `ADMIN_EMAILS=you@example.com` to unlock the Admin console at `/app/admin` (or database flag: `UPDATE users SET is_admin = 1 WHERE email = 'you@example.com'`).
 - `COOKIE_INSECURE=1` only while serving plain HTTP; behind HTTPS keep it unset so session cookies are `Secure`.
-- Data lives in the `/app/data` volume (`openapply.db` + `apply-shots/`). Back it up while the container is stopped or with `sqlite3 .backup`. All your data is that one file.
+- With PostgreSQL, data lives in Postgres and only receipt screenshots live in the `/app/data` volume (`apply-shots/`). Without `DATABASE_URL`, everything (SQLite `openapply.db` + screenshots) lives in that volume — back it up while stopped or with `sqlite3 .backup`.
 - The public demo account (`demo@openapply.local` / `demo1234`) is for exploring the UI; do not put real personal data in it on a public instance.
-- Vercel/Netlify serverless functions are *not* a drop-in fit because of the persistent SQLite file, Chromium-based apply runs and background job refresh — use a small VM/container host with a persistent disk.
+- Vercel/Netlify serverless functions are *not* a drop-in fit because of Chromium-based apply runs, receipt files on disk and background job refresh — use a small VM/container host. With `DATABASE_URL` set, a persistent volume is only needed for receipt screenshots.
 
 ## Tests & verification
 
 ```bash
-npm test            # 20 test blocks: API integration, apply engine (mock ATS), admin auth/routes; in-memory DB, offline feeds
-npm run smoke       # builds nothing; boots the production server on a temp DB and drives the main journey (11 checks)
-npm run mcp:check   # spins up the MCP server as a real stdio server and calls all 5 tools (23 checks)
-npm run screenshots # optional visual QA in real Chrome/Edge (requires `npm run build`; needs Chrome or CHROME_PATH)
+npm test               # 22 tests: API integration, apply engine (mock ATS), admin auth/routes, Postgres adapter (pg-mem); offline feeds
+npm run smoke          # builds nothing; boots the production server on a temp DB and drives the main journey (11 checks)
+npm run mcp:check      # spins up the MCP server as a real stdio server and calls all 5 tools (23 checks)
+DATABASE_URL=postgres://… npm run pg:verify   # 46 checks against a real PostgreSQL in a throwaway schema (nothing outside it is touched)
+npm run screenshots    # optional visual QA in real Chrome/Edge (requires `npm run build`; needs Chrome or CHROME_PATH)
 ```
 
 - `tests/api.test.mjs` covers health/security headers, auth validation, profile, job filtering/search/saving, resumes CRUD + ATS + tailor + ownership isolation, cover letters + checker, application kits + idempotency + auto-prepare + pipeline + dashboard, interview sessions + feedback, tools, AI settings key handling, API tokens, export, demo account and logout. The last block is a focused regression test for the local-writing fixes (canonical `DevOps` casing, no doubled periods in generated prose).
 - `npm run screenshots` writes every page (desktop + mobile) to `screenshots/` and fails on console errors, page errors, failed requests or horizontal overflow.
 - `tests/apply.test.mjs` runs the real apply engine in Chromium against a local mock ATS (review mode never submits, auto mode submits only when complete, CAPTCHA stops the run, multi-step forms, daily caps, unverified submissions stay `ready`). `tests/admin.test.mjs` verifies admin endpoints return 401/403 for anonymous/member users and work for `ADMIN_EMAILS`/DB-flagged admins.
-- The current suite passes: **20/20 test blocks** (0 failures), **11/11 smoke checks** (offline and with live feeds), **23/23 MCP checks**, with **0 console errors** across 21 screenshots.
+- `tests/db-postgres.test.mjs` checks the SQL translator and runs the Postgres adapter contract through `pg-mem`; `scripts/pg-verify.mjs` boots the full app on a real PostgreSQL and drives every API area (46/46 checks passed on PostgreSQL 17).
+- The current suite passes: **22/22 tests** (0 failures), **11/11 smoke checks** (offline and with live feeds), **23/23 MCP checks**, **46/46 real-Postgres checks**, with **0 console errors** across 21 screenshots.
 
 ## Research behind the project
 
@@ -245,8 +257,8 @@ npm run screenshots # optional visual QA in real Chrome/Edge (requires `npm run 
 - Matching and ATS scores are deterministic heuristics — useful guidance, not hiring predictions.
 - The apply engine only drives allowlisted ATS forms (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Breezy HR, Recruitee). Workday/iCIMS and LinkedIn/Indeed are not automated; the default mode is review-first, and CAPTCHAs or missing Answer Bank answers stop a run for manual handling.
 - Without an AI key, writing is template-driven and factual rather than flowing prose; the built-in engine never invents experience, but you should always proofread generated documents.
-- No email/SMTP or password reset yet. Accounts are local and stored in SQLite; the Admin console (`/app/admin`) is limited to `ADMIN_EMAILS` / `users.is_admin` accounts and is a monitoring view, not a full user-management back office.
-- One Node process + SQLite is intended for personal or small-team use; there is no horizontal scaling story.
+- No email/SMTP or password reset yet. Accounts live in your own database (SQLite or Postgres); the Admin console (`/app/admin`) is limited to `ADMIN_EMAILS` / `users.is_admin` accounts and is a monitoring view, not a full user-management back office.
+- Intended for personal or small-team use. PostgreSQL makes the data layer shareable across restarts and hosts, but background job refresh, in-process rate limits and the apply-run lock assume a single Node process (no horizontal scaling story yet).
 - Live feeds depend on third-party availability and may change their formats; the fallback keeps the app usable, and `GET /api/jobs/status` shows which sources responded.
 
 ## License

@@ -27,10 +27,10 @@ export function sha256(value) {
   return crypto.createHash("sha256").update(String(value)).digest("hex");
 }
 
-export function createSession(db, userId) {
+export async function createSession(db, userId) {
   const token = crypto.randomBytes(32).toString("hex");
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
-  db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(
+  await db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(
     sha256(token),
     userId,
     expires,
@@ -39,9 +39,9 @@ export function createSession(db, userId) {
   return { token, expires };
 }
 
-export function destroySession(db, token) {
+export async function destroySession(db, token) {
   if (!token) return;
-  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+  await db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
 }
 
 export function parseCookies(req) {
@@ -78,10 +78,10 @@ export function clearSessionCookie(res) {
   res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-export function createApiToken(db, userId, name) {
+export async function createApiToken(db, userId, name) {
   const raw = "oa_" + crypto.randomBytes(24).toString("hex");
   const prefix = raw.slice(0, 11) + "…";
-  db.prepare("INSERT INTO api_tokens (user_id, name, token_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?)").run(
+  await db.prepare("INSERT INTO api_tokens (user_id, name, token_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?)").run(
     userId,
     name,
     sha256(raw),
@@ -118,7 +118,7 @@ function publicUser(row) {
 
 // Resolves the current user from a session cookie, a Bearer session token, or a personal API token.
 export function makeAuthMiddleware(db) {
-  return function attachUser(req, _res, next) {
+  return async function attachUser(req, _res, next) {
     try {
       req.user = null;
       req.authMethod = null;
@@ -128,13 +128,13 @@ export function makeAuthMiddleware(db) {
       if (authHeader.startsWith("Bearer ")) {
         const bearer = authHeader.slice(7).trim();
         if (bearer.startsWith("oa_")) {
-          const row = db.prepare("SELECT * FROM api_tokens WHERE token_hash = ?").get(sha256(bearer));
+          const row = await db.prepare("SELECT * FROM api_tokens WHERE token_hash = ?").get(sha256(bearer));
           if (row) {
-            const user = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
+            const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
             if (user) {
               req.user = publicUser(user);
               req.authMethod = "api_token";
-              db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(nowISO(), row.id);
+              await db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(nowISO(), row.id);
               return next();
             }
           }
@@ -143,9 +143,9 @@ export function makeAuthMiddleware(db) {
         if (bearer) sessionToken = bearer;
       }
       if (sessionToken) {
-        const sess = db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(sha256(sessionToken));
+        const sess = await db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(sha256(sessionToken));
         if (sess && new Date(sess.expires_at).getTime() > Date.now()) {
-          const user = db.prepare("SELECT * FROM users WHERE id = ?").get(sess.user_id);
+          const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(sess.user_id);
           if (user) {
             req.user = publicUser(user);
             req.authMethod = "session";

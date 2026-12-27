@@ -60,7 +60,7 @@ export function profileCompleteness(profile) {
 export function accountRoutes(db) {
   const router = Router();
 
-  router.post("/api/auth/signup", (req, res) => {
+  router.post("/api/auth/signup", async (req, res) => {
     rateLimit(`signup:${req.ip}`, 20, 10 * 60 * 1000);
     const name = requireString(req.body?.name, "Name", { min: 1, max: 80 });
     const email = requireString(req.body?.email, "Email", { min: 3, max: 160 }).toLowerCase();
@@ -69,39 +69,39 @@ export function accountRoutes(db) {
     if (password.length < 8) throw new HttpError(400, "Password must be at least 8 characters");
     if (password.length > 200) throw new HttpError(400, "Password is too long");
     const roleHint = optionalString(req.body?.role, "Role", { max: 100 });
-    const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+    const existing = await db.prepare("SELECT id FROM users WHERE email = ?").get(email);
     if (existing) throw new HttpError(409, "An account with this email already exists. Try signing in.");
-    const user = createUserWithDefaults(db, { name, email, password, roleHint });
-    const { token } = createSession(db, user.id);
+    const user = await createUserWithDefaults(db, { name, email, password, roleHint });
+    const { token } = await createSession(db, user.id);
     res.setHeader("Set-Cookie", sessionCookieHeader(token));
     res.status(201).json({ user: publicUserObject(user) });
   });
 
-  router.post("/api/auth/login", (req, res) => {
+  router.post("/api/auth/login", async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     rateLimit(`login:${req.ip}:${email}`, 15, 10 * 60 * 1000);
-    const row = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+    const row = await db.prepare("SELECT * FROM users WHERE email = ?").get(email);
     if (!row || !verifyPassword(password, row.password_hash)) throw new HttpError(401, "Incorrect email or password");
-    const { token } = createSession(db, row.id);
+    const { token } = await createSession(db, row.id);
     res.setHeader("Set-Cookie", sessionCookieHeader(token));
     res.json({ user: publicUserObject(row) });
   });
 
-  router.post("/api/auth/demo", (req, res) => {
+  router.post("/api/auth/demo", async (req, res) => {
     rateLimit(`demo:${req.ip}`, 60, 10 * 60 * 1000);
-    const { user, created } = ensureDemoUser(db);
-    const { token } = createSession(db, user.id);
+    const { user, created } = await ensureDemoUser(db);
+    const { token } = await createSession(db, user.id);
     res.setHeader("Set-Cookie", sessionCookieHeader(token));
     res.json({ user: publicUserObject(user), created, demoEmail: DEMO_EMAIL });
   });
 
-  router.post("/api/auth/logout", (req, res) => {
+  router.post("/api/auth/logout", async (req, res) => {
     const cookies = parseCookies(req);
     const authHeader = req.headers.authorization || "";
     const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    if (cookies[SESSION_COOKIE]) destroySession(db, cookies[SESSION_COOKIE]);
-    if (bearer && req.authMethod === "session") destroySession(db, bearer);
+    if (cookies[SESSION_COOKIE]) await destroySession(db, cookies[SESSION_COOKIE]);
+    if (bearer && req.authMethod === "session") await destroySession(db, bearer);
     clearSessionCookie(res);
     res.json({ ok: true });
   });
@@ -110,12 +110,12 @@ export function accountRoutes(db) {
     res.json({ user: req.user || null });
   });
 
-  router.get("/api/profile", requireAuth, (req, res) => {
-    const row = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id);
+  router.get("/api/profile", requireAuth, async (req, res) => {
+    const row = await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id);
     res.json({ profile: { ...parseProfile(row), name: req.user.name, email: req.user.email } });
   });
 
-  router.put("/api/profile", requireAuth, (req, res) => {
+  router.put("/api/profile", requireAuth, async (req, res) => {
     const b = req.body || {};
     const headline = optionalString(b.headline, "Headline", { max: 160 });
     const phone = optionalString(b.phone, "Phone", { max: 60 });
@@ -130,7 +130,7 @@ export function accountRoutes(db) {
     const minSalary = toInt(b.min_salary, 0, { min: 0, max: 10000000 });
     const currency = optionalString(b.currency, "Currency", { max: 8 }) || "USD";
     const summary = optionalString(b.summary, "Summary", { max: 1500 });
-    db.prepare(
+    await db.prepare(
       `INSERT INTO profiles (user_id, headline, phone, location, linkedin, website, years_experience, target_roles, target_locations, remote_only, min_salary, currency, skills, summary, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET headline=excluded.headline, phone=excluded.phone, location=excluded.location,
@@ -141,20 +141,20 @@ export function accountRoutes(db) {
       req.user.id, headline, phone, location, linkedin, website, years, JSON.stringify(targetRoles), JSON.stringify(targetLocations),
       remoteOnly, minSalary, currency, JSON.stringify(skills), summary, nowISO()
     );
-    const row = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id);
+    const row = await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(req.user.id);
     res.json({ profile: { ...parseProfile(row), name: req.user.name, email: req.user.email } });
   });
 
   // ---- AI settings (bring your own key) ----
-  router.get("/api/settings/ai", requireAuth, (req, res) => {
-    res.json({ settings: publicSettings(db, req.user.id) });
+  router.get("/api/settings/ai", requireAuth, async (req, res) => {
+    res.json({ settings: await publicSettings(db, req.user.id) });
   });
 
-  router.put("/api/settings/ai", requireAuth, (req, res) => {
+  router.put("/api/settings/ai", requireAuth, async (req, res) => {
     const b = req.body || {};
     const provider = requireString(b.provider, "Provider", { min: 1, max: 30 }).toLowerCase();
-    if (!publicSettings(db, req.user.id).providers.some((p) => p.id === provider)) throw new HttpError(400, "Unknown AI provider");
-    const saved = getSavedSettings(db, req.user.id);
+    if (!(await publicSettings(db, req.user.id)).providers.some((p) => p.id === provider)) throw new HttpError(400, "Unknown AI provider");
+    const saved = await getSavedSettings(db, req.user.id);
     const model = optionalString(b.model, "Model", { max: 160 });
     const baseUrl = optionalString(b.baseUrl, "Base URL", { max: 300 });
     let apiKey = saved.ai_api_key || "";
@@ -164,12 +164,12 @@ export function accountRoutes(db) {
       if (k === "__clear__") apiKey = "";
       else if (k) apiKey = k.slice(0, 400);
     }
-    db.prepare(
+    await db.prepare(
       `INSERT INTO settings (user_id, ai_provider, ai_model, ai_api_key, ai_base_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET ai_provider=excluded.ai_provider, ai_model=excluded.ai_model,
          ai_api_key=excluded.ai_api_key, ai_base_url=excluded.ai_base_url, updated_at=excluded.updated_at`
     ).run(req.user.id, provider, model, apiKey, baseUrl, nowISO());
-    res.json({ settings: publicSettings(db, req.user.id) });
+    res.json({ settings: await publicSettings(db, req.user.id) });
   });
 
   router.post("/api/settings/ai/test", requireAuth, async (req, res) => {
@@ -196,43 +196,43 @@ export function accountRoutes(db) {
     };
     try {
       const models = await listModels(db, req.user.id, override);
-      res.json({ models, provider: resolveConfig(db, req.user.id, override).provider });
+      res.json({ models, provider: (await resolveConfig(db, req.user.id, override)).provider });
     } catch (err) {
       res.status(400).json({ error: err.message || "Could not list models" });
     }
   });
 
   // ---- Personal API tokens (for the MCP server) ----
-  router.get("/api/tokens", requireAuth, (req, res) => {
-    const rows = db.prepare("SELECT id, name, prefix, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC").all(req.user.id);
+  router.get("/api/tokens", requireAuth, async (req, res) => {
+    const rows = await db.prepare("SELECT id, name, prefix, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC").all(req.user.id);
     res.json({ tokens: rows });
   });
 
-  router.post("/api/tokens", requireAuth, (req, res) => {
+  router.post("/api/tokens", requireAuth, async (req, res) => {
     const name = requireString(req.body?.name || "MCP token", "Token name", { min: 1, max: 60 });
-    const raw = createApiToken(db, req.user.id, name);
-    const row = db.prepare("SELECT id, name, prefix, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(req.user.id);
+    const raw = await createApiToken(db, req.user.id, name);
+    const row = await db.prepare("SELECT id, name, prefix, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(req.user.id);
     res.status(201).json({ token: raw, tokenRecord: row, note: "Copy this token now — it is only shown once." });
   });
 
-  router.delete("/api/tokens/:id", requireAuth, (req, res) => {
-    const result = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(toInt(req.params.id, 0), req.user.id);
+  router.delete("/api/tokens/:id", requireAuth, async (req, res) => {
+    const result = await db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(toInt(req.params.id, 0), req.user.id);
     if (!result.changes) throw new HttpError(404, "Token not found");
     res.json({ ok: true });
   });
 
   // ---- Data export ----
-  router.get("/api/export", requireAuth, (req, res) => {
+  router.get("/api/export", requireAuth, async (req, res) => {
     const uid = req.user.id;
     const data = {
       exportedAt: nowISO(),
       user: req.user,
-      profile: parseProfile(db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(uid)),
-      resumes: db.prepare("SELECT id, title, is_default, data, created_at, updated_at FROM resumes WHERE user_id = ?").all(uid).map((r) => ({ ...r, data: parseJSON(r.data, {}) })),
-      coverLetters: db.prepare("SELECT id, job_id, title, tone, body, method, created_at, updated_at FROM cover_letters WHERE user_id = ?").all(uid),
-      applications: db.prepare("SELECT * FROM applications WHERE user_id = ?").all(uid),
-      savedJobs: db.prepare("SELECT job_id, created_at FROM saved_jobs WHERE user_id = ?").all(uid),
-      interviewSessions: db.prepare("SELECT * FROM interview_sessions WHERE user_id = ?").all(uid).map((s) => ({ ...s, questions: parseJSON(s.questions, []), answers: parseJSON(s.answers, {}) })),
+      profile: parseProfile(await db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(uid)),
+      resumes: (await db.prepare("SELECT id, title, is_default, data, created_at, updated_at FROM resumes WHERE user_id = ?").all(uid)).map((r) => ({ ...r, data: parseJSON(r.data, {}) })),
+      coverLetters: await db.prepare("SELECT id, job_id, title, tone, body, method, created_at, updated_at FROM cover_letters WHERE user_id = ?").all(uid),
+      applications: await db.prepare("SELECT * FROM applications WHERE user_id = ?").all(uid),
+      savedJobs: await db.prepare("SELECT job_id, created_at FROM saved_jobs WHERE user_id = ?").all(uid),
+      interviewSessions: (await db.prepare("SELECT * FROM interview_sessions WHERE user_id = ?").all(uid)).map((s) => ({ ...s, questions: parseJSON(s.questions, []), answers: parseJSON(s.answers, {}) })),
     };
     res.setHeader("Content-Disposition", 'attachment; filename="openapply-export.json"');
     res.json(data);

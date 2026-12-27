@@ -26,57 +26,57 @@ export function applyRoutes(db) {
   const router = Router();
   router.use("/api/apply", requireAuth);
 
-  const settingsPayload = (userId) => {
-    const settings = getApplySettings(db, userId);
+  const settingsPayload = async (userId) => {
+    const settings = await getApplySettings(db, userId);
     const exe = findBrowser();
     return {
       settings,
-      usage: applyUsage(db, userId, settings),
+      usage: await applyUsage(db, userId, settings),
       running: isApplyRunning(userId),
       supported: ATS_INFO,
       browser: { available: Boolean(exe), name: exe ? path.basename(exe) : "" },
     };
   };
 
-  router.get("/api/apply/settings", (req, res) => {
-    res.json(settingsPayload(req.user.id));
+  router.get("/api/apply/settings", async (req, res) => {
+    res.json(await settingsPayload(req.user.id));
   });
 
-  router.put("/api/apply/settings", (req, res) => {
-    saveApplySettings(db, req.user.id, req.body || {});
-    res.json(settingsPayload(req.user.id));
+  router.put("/api/apply/settings", async (req, res) => {
+    await saveApplySettings(db, req.user.id, req.body || {});
+    res.json(await settingsPayload(req.user.id));
   });
 
   // ---------- Answer bank ----------
-  router.get("/api/apply/answers", (req, res) => {
-    res.json({ answers: listBank(db, req.user.id) });
+  router.get("/api/apply/answers", async (req, res) => {
+    res.json({ answers: await listBank(db, req.user.id) });
   });
 
-  router.post("/api/apply/answers", (req, res) => {
-    const entry = addBankEntry(db, req.user.id, req.body || {});
+  router.post("/api/apply/answers", async (req, res) => {
+    const entry = await addBankEntry(db, req.user.id, req.body || {});
     res.status(entry.updated ? 200 : 201).json({ answer: entry });
   });
 
-  router.patch("/api/apply/answers/:id", (req, res) => {
-    const entry = updateBankEntry(db, req.user.id, toInt(req.params.id, 0), req.body || {});
+  router.patch("/api/apply/answers/:id", async (req, res) => {
+    const entry = await updateBankEntry(db, req.user.id, toInt(req.params.id, 0), req.body || {});
     res.json({ answer: entry });
   });
 
-  router.delete("/api/apply/answers/:id", (req, res) => {
-    res.json(deleteBankEntry(db, req.user.id, toInt(req.params.id, 0)));
+  router.delete("/api/apply/answers/:id", async (req, res) => {
+    res.json(await deleteBankEntry(db, req.user.id, toInt(req.params.id, 0)));
   });
 
   // ---------- Runs ----------
-  router.get("/api/apply/runs", (req, res) => {
+  router.get("/api/apply/runs", async (req, res) => {
     const applicationId = toInt(req.query.applicationId, 0);
     const limit = toInt(req.query.limit, 20, { min: 1, max: 50 });
-    res.json({ runs: listRuns(db, req.user.id, { applicationId: applicationId || undefined, limit }), running: isApplyRunning(req.user.id) });
+    res.json({ runs: await listRuns(db, req.user.id, { applicationId: applicationId || undefined, limit }), running: isApplyRunning(req.user.id) });
   });
 
-  router.get("/api/apply/runs/:id/receipt", (req, res) => {
-    const run = getRun(db, req.user.id, toInt(req.params.id, 0));
+  router.get("/api/apply/runs/:id/receipt", async (req, res) => {
+    const run = await getRun(db, req.user.id, toInt(req.params.id, 0));
     if (!run) throw new HttpError(404, "Run not found");
-    const row = db.prepare("SELECT receipt_file FROM apply_runs WHERE id = ? AND user_id = ?").get(run.id, req.user.id);
+    const row = await db.prepare("SELECT receipt_file FROM apply_runs WHERE id = ? AND user_id = ?").get(run.id, req.user.id);
     const file = path.basename(String(row?.receipt_file || ""));
     if (!file) throw new HttpError(404, "No screenshot for this run");
     const full = path.join(receiptDir(), file);
@@ -88,27 +88,27 @@ export function applyRoutes(db) {
   // Fill (review) or fill + submit (auto mode / explicit submit) one application.
   router.post("/api/apply/applications/:id", async (req, res) => {
     const appId = toInt(req.params.id, 0);
-    const settings = getApplySettings(db, req.user.id);
+    const settings = await getApplySettings(db, req.user.id);
     const body = req.body || {};
     let submit = false;
     if (body.submit === false) submit = false;
     else if (body.submit === true) submit = true; // explicit human click on "Submit now"
     else submit = settings.mode === "auto";
     const run = await runApplication(db, req.user.id, appId, { submit, auto: settings.mode === "auto" && body.submit !== true });
-    res.status(run.status === "failed" || run.status === "unsupported" ? 200 : 201).json({ run, settings: settingsPayload(req.user.id) });
+    res.status(run.status === "failed" || run.status === "unsupported" ? 200 : 201).json({ run, settings: await settingsPayload(req.user.id) });
   });
 
   // Autopilot: submit applications for the best-matching prepared applications.
   router.post("/api/apply/autopilot", async (req, res) => {
     const uid = req.user.id;
-    const settings = getApplySettings(db, uid);
+    const settings = await getApplySettings(db, uid);
     if (settings.mode !== "auto") {
       throw new HttpError(400, "Autopilot only runs in Auto-submit mode. Switch the mode in Auto-Apply settings first — review mode never submits without you.");
     }
     if (isApplyRunning(uid)) throw new HttpError(409, "An apply run is already in progress. Wait for it to finish.");
     const limit = toInt(req.body?.limit, 3, { min: 1, max: 5 });
-    const profile = getProfileForMatching(db, uid);
-    const rows = db
+    const profile = await getProfileForMatching(db, uid);
+    const rows = await db
       .prepare(
         `SELECT a.id, j.title, j.company, j.tags, j.location, j.remote, j.description, j.apply_url, j.url
          FROM applications a JOIN jobs j ON j.id = a.job_id
@@ -128,7 +128,7 @@ export function applyRoutes(db) {
     const results = [];
     for (const c of eligible) {
       if (results.filter((r) => r.status === "submitted" || r.status === "unverified" || r.status === "needs_input").length >= limit) break;
-      if (applyUsage(db, uid, settings).remaining <= 0) {
+      if ((await applyUsage(db, uid, settings)).remaining <= 0) {
         results.push({ applicationId: c.applicationId, title: c.title, company: c.company, status: "skipped", reason: "Daily auto-submit cap reached" });
         break;
       }
@@ -142,7 +142,7 @@ export function applyRoutes(db) {
         results.push({ applicationId: c.applicationId, title: c.title, company: c.company, score: c.score, status: "failed", error: String(err?.message || err) });
       }
     }
-    res.json({ results, eligible: eligible.length, usage: applyUsage(db, uid, settings), runs: listRuns(db, uid, { limit: 20 }) });
+    res.json({ results, eligible: eligible.length, usage: await applyUsage(db, uid, settings), runs: await listRuns(db, uid, { limit: 20 }) });
   });
 
   return router;
