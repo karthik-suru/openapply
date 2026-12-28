@@ -23,6 +23,8 @@ const CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "script-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
   "connect-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -68,7 +70,21 @@ export async function createApp({ dbPath, databaseUrl } = {}) {
   // Serve the built single-page app when dist/ exists (npm run build).
   const indexHtml = path.join(DIST_DIR, "index.html");
   if (fs.existsSync(indexHtml)) {
-    app.use(express.static(DIST_DIR, { index: false, maxAge: "1h" }));
+    app.use(
+      express.static(DIST_DIR, {
+        index: false,
+        maxAge: "1h",
+        setHeaders(res, filePath) {
+          const rel = path.relative(DIST_DIR, filePath).split(path.sep).join("/");
+          if (rel === "sw.js" || rel === "manifest.json" || rel.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (rel.startsWith("assets/")) {
+            // Vite emits content-hashed filenames, so these can be cached forever.
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      })
+    );
   }
   app.use((req, res, next) => {
     if (req.method !== "GET" || req.path.startsWith("/api")) return next();

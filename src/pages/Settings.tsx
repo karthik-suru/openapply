@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   KeyRound,
+  Lock,
   Plug,
   Save,
   Settings2,
@@ -24,7 +25,7 @@ import { apiDelete, apiGet, apiPost, apiPut, errorMessage } from "../lib/api";
 import { cx, formatDate } from "../lib/format";
 import type { AISettings, ApiToken, Profile } from "../lib/types";
 
-type Tab = "profile" | "ai" | "connect";
+type Tab = "profile" | "ai" | "account" | "connect";
 
 const SKILL_IDEAS = [
   "React", "TypeScript", "JavaScript", "Node.js", "Python", "SQL", "AWS", "Docker", "Kubernetes",
@@ -37,7 +38,7 @@ export function Settings() {
   // Tabs are deep-linkable: /app/settings?tab=ai opens the API key & provider screen.
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get("tab");
-  const tab: Tab = requested === "ai" || requested === "connect" ? requested : "profile";
+  const tab: Tab = requested === "ai" || requested === "connect" || requested === "account" ? requested : "profile";
 
   function selectTab(next: Tab) {
     const params = new URLSearchParams(searchParams);
@@ -66,10 +67,14 @@ export function Settings() {
         <button type="button" role="tab" aria-selected={tab === "connect"} className={cx("tab", tab === "connect" && "is-active")} onClick={() => selectTab("connect")}>
           <Plug size={16} /> Connect, data &amp; MCP
         </button>
+        <button type="button" role="tab" aria-selected={tab === "account"} className={cx("tab", tab === "account" && "is-active")} onClick={() => selectTab("account")}>
+          <Lock size={16} /> Account &amp; password
+        </button>
       </div>
 
       {tab === "profile" && <ProfileTab />}
       {tab === "ai" && <AiTab />}
+      {tab === "account" && <AccountTab />}
       {tab === "connect" && <ConnectTab />}
     </div>
   );
@@ -305,6 +310,138 @@ function ProfileTab() {
           <span className="panel__tip-icon"><Wand2 size={17} /></span>
           <h3>Keep your resume in sync</h3>
           <p>Saving a resume in the editor also updates your headline, skills, summary and contact details here — so the two never drift apart.</p>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Account & password                                                  */
+/* ------------------------------------------------------------------ */
+
+function AccountTab() {
+  const toast = useToast();
+  const { user } = useAuth();
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [show, setShow] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const checks = [
+    { ok: newPassword.length >= 8, label: "8+ characters" },
+    { ok: /[A-Za-z]/.test(newPassword) && /\d/.test(newPassword), label: "Letters and numbers (recommended)" },
+  ];
+
+  async function changePassword() {
+    setError("");
+    if (!oldPassword) {
+      setError("Enter your current password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword === oldPassword) {
+      setError("New password must be different from your current password.");
+      return;
+    }
+    if (newPassword !== confirm) {
+      setError("The two new passwords do not match.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiPut("/api/password-change", { oldPassword, newPassword });
+      setOldPassword("");
+      setNewPassword("");
+      setConfirm("");
+      toast.success("Password updated. Other devices have been signed out.");
+    } catch (e) {
+      setError(errorMessage(e));
+      toast.error(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="settings-grid">
+      <div className="settings-main">
+        <section className="panel">
+          <header className="panel__head">
+            <div>
+              <h2 className="panel__title">Change password</h2>
+              <p className="panel__sub">
+                Signed in as <strong>{user?.email}</strong>. You’ll stay signed in on this device; every other session is signed out.
+              </p>
+            </div>
+          </header>
+          <div className="grid-2">
+            <label className="field grid-span-2">
+              <span className="field__label">Current password</span>
+              <input
+                className="input"
+                type={show ? "text" : "password"}
+                autoComplete="current-password"
+                value={oldPassword}
+                onChange={(e) => setOldPassword(e.target.value)}
+                placeholder="Your current password"
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">New password</span>
+              <input
+                className="input"
+                type={show ? "text" : "password"}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="At least 8 characters"
+              />
+              <span className="password-hints">
+                {checks.map((c) => (
+                  <span key={c.label} className={c.ok ? "is-ok" : ""}>
+                    <CheckCircle2 size={12} /> {c.label}
+                  </span>
+                ))}
+              </span>
+            </label>
+            <label className="field">
+              <span className="field__label">Confirm new password</span>
+              <input
+                className="input"
+                type={show ? "text" : "password"}
+                autoComplete="new-password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder="Re-enter your new password"
+              />
+            </label>
+          </div>
+          <label className="check" style={{ marginTop: 10 }}>
+            <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />
+            <span>Show passwords</span>
+          </label>
+          {error && <div className="alert alert--error" role="alert" style={{ marginTop: 12 }}>{error}</div>}
+          <div className="panel__foot">
+            <button type="button" className="btn btn--primary" onClick={() => void changePassword()} disabled={saving}>
+              {saving ? <Spinner size={16} /> : <Lock size={16} />}
+              {saving ? "Updating…" : "Update password"}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <aside className="settings-side">
+        <section className="panel panel--tip">
+          <span className="panel__tip-icon"><Lock size={17} /></span>
+          <h3>Keeping your account safe</h3>
+          <p>Passwords are stored as salted scrypt hashes — nobody (including admins) can read them back.</p>
+          <p className="muted-small">Forgot your password? Sign out and use “Forgot password?” on the sign-in screen.</p>
         </section>
       </aside>
     </div>

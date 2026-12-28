@@ -1,0 +1,24 @@
+{
+  "name": "OpenApply — AI job search copilot",
+  "short_name": "OpenApply",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#5b5bd6",
+  "description": "Free, open-source AI job search copilot: live job feed, ATS resume builder, tailored cover letters, application kits and interview prep.",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

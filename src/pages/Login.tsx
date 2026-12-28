@@ -10,7 +10,9 @@ export function Login() {
   const { user, loading, login, demo } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from || "/app";
+  const locationState = location.state as { from?: string; notice?: string } | null;
+  const from = locationState?.from || "/app";
+  const notice = locationState?.notice || "";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -57,6 +59,7 @@ export function Login() {
       }
     >
       <form className="auth-form" onSubmit={onSubmit} noValidate>
+        {notice && <div className="alert alert--success" role="status">{notice}</div>}
         {error && <div className="alert alert--error" role="alert">{error}</div>}
         <label className="field">
           <span className="field__label">Email</span>
@@ -71,7 +74,12 @@ export function Login() {
           />
         </label>
         <label className="field">
-          <span className="field__label">Password</span>
+          <span className="field__label" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            Password
+            <Link to="/forgot-password" className="text-link" style={{ fontWeight: 600 }}>
+              Forgot password?
+            </Link>
+          </span>
           <div className="input-wrap">
             <input
               className="input"

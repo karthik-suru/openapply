@@ -1,7 +1,8 @@
 import { Router } from "express";
+import { randomBytes } from "node:crypto";
 import {
   clearSessionCookie, createApiToken, createSession, destroySession, hashPassword, parseCookies,
-  publicUserObject, requireAuth, SESSION_COOKIE, verifyPassword,
+  publicUserObject, requireAuth, SESSION_COOKIE, setSessionCookie, sha256, verifyPassword,
 } from "../auth.js";
 import { createUserWithDefaults, DEMO_EMAIL, ensureDemoUser } from "../seed.js";
 import { getSavedSettings, listModels, publicSettings, resolveConfig, testProvider, encryptApiKey, decryptApiKey } from "../ai.js";
@@ -109,6 +110,7 @@ export function accountRoutes(db) {
   // ---- Forgot / Reset Password ----
   router.post("/api/auth/forgot", async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
+    rateLimit(`forgot:${req.ip}:${email}`, 10, 15 * 60 * 1000);
     if (!email || !EMAIL_RE.test(email)) throw new HttpError(400, "Enter a valid email address");
     const userRow = await db.prepare("SELECT * FROM users WHERE email = ?").get(email);
     if (!userRow) {
@@ -116,8 +118,10 @@ export function accountRoutes(db) {
       res.json({ ok: true });
       return;
     }
-    // Generate a random token
-    const rawToken = "oa_" + crypto.randomBytes(32).toString("hex");
+    // Invalidate older unused tokens so only the latest reset link works.
+    await db.prepare("UPDATE reset_tokens SET used = 1 WHERE user_id = ? AND used = 0").run(userRow.id);
+    // Generate a random token; only its SHA-256 hash is stored.
+    const rawToken = "oa_" + randomBytes(32).toString("hex");
     const tokenHash = sha256(rawToken);
     const expires = new Date(Date.now() + 3600 * 1000).toISOString(); // 1 hour expiry
     await db.prepare(
@@ -129,26 +133,27 @@ export function accountRoutes(db) {
   });
 
   router.put("/api/auth/reset", async (req, res) => {
+    rateLimit(`reset:${req.ip}`, 20, 15 * 60 * 1000);
     const b = req.body || {};
     const token = String(b.token || "").trim();
-    const newPassword = String(b.newPassword || "").trim();
+    const newPassword = typeof b.newPassword === "string" ? b.newPassword : "";
     if (!token || !newPassword) throw new HttpError(400, "Token and new password required");
     if (newPassword.length < 8) throw new HttpError(400, "New password must be at least 8 characters");
     if (newPassword.length > 200) throw new HttpError(400, "New password is too long");
-    // Find valid, unused token
-    const tokenRow = await db.prepare("SELECT * FROM reset_tokens WHERE token_hash = ? AND used = 0").get(token);
+    // Tokens are stored hashed — hash the presented token before looking it up.
+    const tokenHash = sha256(token);
+    const tokenRow = await db.prepare("SELECT * FROM reset_tokens WHERE token_hash = ? AND used = 0").get(tokenHash);
     if (!tokenRow) throw new HttpError(400, "Invalid or expired token");
-    const tokenExpires = new Date(tokenRow.expires_at);
-    if (tokenExpires < new Date()) {
-      // Mark as used expired
-      await db.prepare("UPDATE reset_tokens SET used = 1 WHERE token_hash = ?").run(token);
-      throw new HttpError(400, "Token expired");
+    if (new Date(tokenRow.expires_at) < new Date()) {
+      await db.prepare("UPDATE reset_tokens SET used = 1 WHERE token_hash = ?").run(tokenHash);
+      throw new HttpError(400, "Token expired. Request a new reset link.");
     }
-    // Mark token as used
-    await db.prepare("UPDATE reset_tokens SET used = 1 WHERE token_hash = ?").run(token);
-    // Hash new password and update user
+    // One-time use: mark this token and any other pending tokens as used.
+    await db.prepare("UPDATE reset_tokens SET used = 1 WHERE user_id = ?").run(tokenRow.user_id);
     const passwordHash = hashPassword(newPassword);
     await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, tokenRow.user_id);
+    // Sign out every existing session for this account after a reset.
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(tokenRow.user_id);
     res.json({ ok: true });
   });
 
@@ -192,18 +197,26 @@ export function accountRoutes(db) {
   });
 
   router.put("/api/password-change", requireAuth, async (req, res) => {
+    rateLimit(`pwchange:${req.user.id}`, 10, 15 * 60 * 1000);
     const b = req.body || {};
-    const oldPassword = String(b.oldPassword || "").trim();
-    const newPassword = String(b.newPassword || "").trim();
-    if (oldPassword.length < 8) throw new HttpError(400, "Old password must be at least 8 characters");
+    const oldPassword = typeof b.oldPassword === "string" ? b.oldPassword : "";
+    const newPassword = typeof b.newPassword === "string" ? b.newPassword : "";
+    if (!oldPassword) throw new HttpError(400, "Enter your current password");
     if (newPassword.length < 8) throw new HttpError(400, "New password must be at least 8 characters");
     if (newPassword.length > 200) throw new HttpError(400, "New password is too long");
+    if (newPassword === oldPassword) throw new HttpError(400, "New password must be different from your current password");
     // Verify old password
     const userRow = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
-    if (!verifyPassword(oldPassword, userRow.password_hash)) throw new HttpError(401, "Old password is incorrect");
+    if (!userRow || !verifyPassword(oldPassword, userRow.password_hash)) throw new HttpError(401, "Current password is incorrect");
     // Hash and store new password
     const passwordHash = hashPassword(newPassword);
     await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, req.user.id);
+    // Sign out every existing session, then issue a fresh session for the current device.
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(req.user.id);
+    if (req.authMethod === "session") {
+      const { token } = await createSession(db, req.user.id);
+      setSessionCookie(res, token);
+    }
     res.json({ ok: true });
   });
 
