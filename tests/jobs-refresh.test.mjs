@@ -60,9 +60,9 @@ test("jobs refresh migrates a legacy jobs table and upserts feed rows", async ()
               candidate_required_location: "Remote",
               job_type: "full_time",
               tags: ["Python"],
-              description: "<p>Build RAG systems with Python</p>",
+              description: `<p>Build RAG systems with Python. ${"x".repeat(5000)}</p>`,
               url: "https://example.com/job/42",
-              publication_date: new Date().toISOString(),
+              publication_date: "2026-12-27T10:00:00Z",
             },
           ],
         }),
@@ -80,15 +80,18 @@ test("jobs refresh migrates a legacy jobs table and upserts feed rows", async ()
     const row = await db.prepare("SELECT * FROM jobs WHERE source = ? AND external_id = ?").get("remotive", "remotive-42");
     assert.ok(row, "feed job should be upserted");
     assert.equal(row.title, "Machine Learning Engineer");
+    assert.ok(row.description.length <= 2600, "stored description should be capped");
     assert.ok(row.first_seen_at, "first_seen_at should be filled");
     assert.ok(row.last_seen_at, "last_seen_at should be filled");
 
     // A later refresh updates last_seen_at but preserves first_seen_at.
     await new Promise((resolve) => setTimeout(resolve, 15));
     await refreshJobs(db, { force: true });
-    const again = await db.prepare("SELECT first_seen_at, last_seen_at FROM jobs WHERE id = ?").get(row.id);
+    const again = await db.prepare("SELECT first_seen_at, last_seen_at, fetched_at FROM jobs WHERE id = ?").get(row.id);
     assert.equal(again.first_seen_at, row.first_seen_at);
     assert.ok(Date.parse(again.last_seen_at) >= Date.parse(row.last_seen_at));
+    // Unchanged content on the same day is not rewritten (keeps WAL small).
+    assert.equal(again.fetched_at, row.fetched_at);
 
     // Sample seeding shares the same upsert statement and must keep working.
     await ensureSamples(db);

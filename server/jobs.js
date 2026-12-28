@@ -415,7 +415,20 @@ function sampleJobs() {
 
 // ---------- Refresh & persistence ----------
 
+// Stored descriptions are capped so the jobs table stays small on disk. The
+// matcher only compares a prefix, the detail view returns 600 chars, and LLM
+// prompts use 2,600 — more than that is dead weight that bloats WAL on every
+// feed refresh.
+export const MAX_JOB_DESCRIPTION = 2600;
+export function capDescription(text) {
+  return String(text || "").slice(0, MAX_JOB_DESCRIPTION);
+}
+
 function upsertJobStmt(db) {
+  // The WHERE clause keeps unchanged rows from being rewritten. A feed refresh
+  // re-sends all ~12k jobs; rewriting every row each time generated ~70 MB of
+  // WAL per refresh and filled the database volume. Rows are only rewritten
+  // when their content changes, or once per day so last_seen_at stays fresh.
   return db.prepare(`
     INSERT INTO jobs (source, external_id, title, company, company_logo, location, remote, employment_type,
       salary_min, salary_max, currency, tags, description, url, apply_url, posted_at, fetched_at, first_seen_at, last_seen_at)
@@ -427,6 +440,21 @@ function upsertJobStmt(db) {
       tags = excluded.tags, description = excluded.description, url = excluded.url,
       apply_url = excluded.apply_url, posted_at = excluded.posted_at, fetched_at = excluded.fetched_at,
       last_seen_at = excluded.last_seen_at
+    WHERE jobs.title IS DISTINCT FROM excluded.title
+       OR jobs.company IS DISTINCT FROM excluded.company
+       OR jobs.company_logo IS DISTINCT FROM excluded.company_logo
+       OR jobs.location IS DISTINCT FROM excluded.location
+       OR jobs.remote IS DISTINCT FROM excluded.remote
+       OR jobs.employment_type IS DISTINCT FROM excluded.employment_type
+       OR jobs.salary_min IS DISTINCT FROM excluded.salary_min
+       OR jobs.salary_max IS DISTINCT FROM excluded.salary_max
+       OR jobs.currency IS DISTINCT FROM excluded.currency
+       OR jobs.tags IS DISTINCT FROM excluded.tags
+       OR jobs.description IS DISTINCT FROM excluded.description
+       OR jobs.url IS DISTINCT FROM excluded.url
+       OR jobs.apply_url IS DISTINCT FROM excluded.apply_url
+       OR jobs.posted_at IS DISTINCT FROM excluded.posted_at
+       OR substr(jobs.last_seen_at, 1, 10) <> substr(excluded.last_seen_at, 1, 10)
   `);
 }
 
@@ -511,7 +539,7 @@ export async function refreshJobs(db, { force = false } = {}) {
                 String(j.company_logo || "").slice(0, 500), String(j.location || "").slice(0, 200), j.remote ? 1 : 0,
                 String(j.employment_type || "").slice(0, 80), j.salary_min ?? null, j.salary_max ?? null,
                 String(j.currency || "USD").slice(0, 8), JSON.stringify(j.tags || []).slice(0, 2000),
-                String(j.description || ""), String(j.url || "").slice(0, 600), String(j.apply_url || j.url || "").slice(0, 600),
+                capDescription(j.description), String(j.url || "").slice(0, 600), String(j.apply_url || j.url || "").slice(0, 600),
                 j.posted_at || now, now, now, now
               );
             }
