@@ -425,7 +425,8 @@ function upsertJobStmt(db) {
       location = excluded.location, remote = excluded.remote, employment_type = excluded.employment_type,
       salary_min = excluded.salary_min, salary_max = excluded.salary_max, currency = excluded.currency,
       tags = excluded.tags, description = excluded.description, url = excluded.url,
-      apply_url = excluded.apply_url, posted_at = excluded.posted_at, fetched_at = excluded.fetched_at
+      apply_url = excluded.apply_url, posted_at = excluded.posted_at, fetched_at = excluded.fetched_at,
+      last_seen_at = excluded.last_seen_at
   `);
 }
 
@@ -511,7 +512,7 @@ export async function refreshJobs(db, { force = false } = {}) {
                 String(j.employment_type || "").slice(0, 80), j.salary_min ?? null, j.salary_max ?? null,
                 String(j.currency || "USD").slice(0, 8), JSON.stringify(j.tags || []).slice(0, 2000),
                 String(j.description || ""), String(j.url || "").slice(0, 600), String(j.apply_url || j.url || "").slice(0, 600),
-                j.posted_at || now, now
+                j.posted_at || now, now, now, now
               );
             }
           });

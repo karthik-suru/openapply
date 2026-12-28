@@ -321,10 +321,19 @@ function openSqlite(dbPath) {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec(SQLITE_SCHEMA);
-  // Lightweight migration for databases created before the admin flag existed.
+  // Lightweight migration for databases created before the admin flag of the
+  // job lifecycle timestamp columns existed. CREATE TABLE IF NOT EXISTS does
+  // not add columns to an existing table, so add them explicitly.
   const userColumns = sqlite.prepare("PRAGMA table_info(users)").all();
   if (!userColumns.some((col) => col.name === "is_admin")) {
     sqlite.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
+  }
+  const jobColumns = sqlite.prepare("PRAGMA table_info(jobs)").all();
+  if (!jobColumns.some((col) => col.name === "first_seen_at")) {
+    sqlite.exec("ALTER TABLE jobs ADD COLUMN first_seen_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!jobColumns.some((col) => col.name === "last_seen_at")) {
+    sqlite.exec("ALTER TABLE jobs ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''");
   }
   return sqliteStore(sqlite);
 }
@@ -417,8 +426,10 @@ async function openPostgres(connectionString, pgModule, waitUntilReady = false) 
   };
 
   await store.exec(POSTGRES_SCHEMA);
-  // Lightweight migration for databases created before the admin flag existed.
+  // Lightweight migrations for databases created by an older release.
   await query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 0");
+  await query("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS first_seen_at TEXT NOT NULL DEFAULT ''");
+  await query("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS last_seen_at TEXT NOT NULL DEFAULT ''");
   if (waitUntilReady) await query("SELECT 1");
   return store;
 }
