@@ -6,7 +6,10 @@ import { refreshJobs } from "./jobs.js";
 const PORT = Number(process.env.PORT) || 8787;
 const { app, db } = await createApp();
 try {
-  await ensureDemoUser(db);
+  const row = await db.prepare("SELECT COUNT(*) AS count FROM users").get();
+  // Only seed the demo account on a brand-new database. Once any account
+  // exists, restarting the server must not resurrect a deleted demo user.
+  if (Number(row?.count || 0) === 0) await ensureDemoUser(db);
 } catch (err) {
   console.warn("[seed] demo user setup failed:", err.message);
 }
