@@ -98,7 +98,34 @@ export function applyRoutes(db) {
     res.status(run.status === "failed" || run.status === "unsupported" ? 200 : 201).json({ run, settings: await settingsPayload(req.user.id) });
   });
 
-  // Autopilot: submit applications for the best-matching prepared applications.
+  // Agentic auto-apply: find eligible roles and submit them one by one
+  // with interactive assist for CAPTCHAs and unanswered questions.
+  router.post("/api/agent/start", async (req, res) => {
+    try {
+      const agent = await import("./agent.js").then((m) => m.startAgent(db, req.user.id, req.body));
+      res.json({ agent: agentSnapshot(agent) });
+    } catch (err) {
+      const message = err instanceof HttpError ? err.message : "Something went wrong. Please try again.";
+      res.status(err instanceof HttpError ? err.status : 500).json({ error: message });
+    }
+  });
+
+  router.get("/api/agent/status", async (req, res) => {
+    const agent = agents.get(req.user.id);
+    if (!agent) return res.json({ agent: null });
+    res.json({ agent: agentSnapshot(agent) });
+  });
+
+  router.post("/api/agent/stop", async (req, res) => {
+    try {
+      stopAgent(req.user.id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof HttpError ? err.message : "Something went wrong." });
+    }
+  });
+
+  // ---------- Autopilot: submit applications for the best-matching prepared applications.
   router.post("/api/apply/autopilot", async (req, res) => {
     const uid = req.user.id;
     const settings = await getApplySettings(db, uid);
